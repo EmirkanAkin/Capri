@@ -1,6 +1,6 @@
 # Capri — Değişim Günlüğü
 
-## [1.2.0] - 2026-12-28
+## [1.2.0] - 2026-12-29
 ### Bulut motorları
 - **Claude, OpenAI ve DeepSeek yeni modellerle çalışıyor.** Önceden seçili gelen modeller kapandı ya da kapanmak üzere.
   Yeni varsayılanlar: `claude-haiku-5-5`, `gpt-6-luna`, `deepseek-flash`. Ayarlarda kalmış eski bir ad, kapandığı gün

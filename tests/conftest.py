@@ -44,6 +44,13 @@ def _own_model_quality(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(translation_check, "_health", {})
 
 
+@pytest.fixture(autouse=True)
+def _default_source_language(monkeypatch):
+    """Analiz, oyunun dilini süreç genelinde ayarlar; Japonca bir oyunun testi sonraki testlerin dilini değiştirmez."""
+    import text_discovery
+    monkeypatch.setattr(text_discovery, "DEFAULT_LANG", "en")
+
+
 def pytest_terminal_summary(terminalreporter):
     """GitHub'da başarısız testin adı ve nedeni çalışmanın özetine yazılır: günlüğü okumak için oturum açmak gerekir."""
     if not os.environ.get("GITHUB_ACTIONS"):
