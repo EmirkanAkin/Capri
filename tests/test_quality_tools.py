@@ -7,9 +7,13 @@ from pathlib import Path
 
 import pytest
 
+import game_analysis
 import app_modern
+import characters
+import project_store
 import providers
 import text_fit
+from engine_common import TranslationCancelled
 from test_app import make_bridge, make_rpgmaker_game, run_sync
 
 
@@ -67,7 +71,7 @@ def test_fixes_respect_the_memory_setting_and_existing_lines(tmp_path, monkeypat
     ("A", False), ("The Brave Knight", False), ("Mysterious Girl", False),
 ])
 def test_looks_like_name(name, ok):
-    assert app_modern.looks_like_name(name) is ok
+    assert characters.looks_like_name(name) is ok
 
 
 def _renpy_game(root: Path) -> Path:
@@ -174,7 +178,7 @@ def test_editor_shows_why_and_fixes_flagged_lines_with_a_chat_model(tmp_path, mo
     run_sync(bridge, "analyze")
     bridge._save_fit(bridge._game, {long_src: 43})        # yeniden düzenlenemeyen satır (ör. betik içindeki metin)
     bridge.project_glossary_save([["Elena", "Elena"]])
-    app_modern._write_json(bridge._cache_path(), {
+    project_store.write_json(bridge._cache_path(), {
         "Talk to Elena now.": "Şimdi Helen ile konuş.", long_src: "Kapıda seni bekleyeceğim " + "ve " * 20 + "işte.",
         "Keep {0} safe.": "Güvende tut.", "Fine.": "İyi."})
     items = {i["src"]: i for i in bridge.editor_load("gemini", only_review=True)["items"]}
@@ -205,6 +209,54 @@ def test_editor_shows_why_and_fixes_flagged_lines_with_a_chat_model(tmp_path, mo
     assert bridge.editor_load("gemini", only_review=True)["total"] == 0
 
 
+def test_quality_pass_remembers_what_the_model_already_saw(tmp_path, monkeypatch):
+    line = "Open the gate now."
+    root = _mv_game(tmp_path / "g", [line], face="Actor1")
+    bridge = make_bridge(tmp_path, monkeypatch, model="gemini")
+    bridge._select_game(str(root))
+    run_sync(bridge, "analyze")
+    project_store.write_json(bridge._cache_path(), {line: line})
+    sent, provider = [], ["openai"]
+
+    def fake_complete(name, system, user, cfg):
+        items = json.loads(user)
+        sent.extend(p["en"] for p in items)
+        return json.dumps([{"id": p["id"], "tr": "Kapıyı şimdi aç." if name == "gemini" else p["tr"]} for p in items], ensure_ascii=False)
+
+    monkeypatch.setattr(app_modern.prov, "llm_complete", fake_complete)
+    monkeypatch.setattr(bridge, "_quality_provider", lambda: provider[0])
+    run_sync(bridge, "quality_pass")
+    run_sync(bridge, "quality_pass")
+    assert sent == [line], "modelin değiştirmediği satır yeniden gönderilmez"
+    provider[0] = "gemini"
+    run_sync(bridge, "quality_pass")
+    assert sent == [line, line], "başka modele geçilince o da bakar"
+    assert json.loads(bridge._cache_path().read_text(encoding="utf-8"))[line] == "Kapıyı şimdi aç."
+
+
+def test_stopped_fix_review_keeps_the_answers_that_arrived(tmp_path, monkeypatch):
+    root = _mv_game(tmp_path / "g", ["Open the gate now."], face="Actor1")
+    bridge = make_bridge(tmp_path, monkeypatch, model="gemini")
+    bridge._select_game(str(root))
+    run_sync(bridge, "analyze")
+    lines = [f"The gate number {i} is closed." for i in range(30)]
+    project_store.write_json(bridge._cache_path(), {s: s for s in lines})
+
+    def fake_complete(name, system, user, cfg):
+        return json.dumps([{"id": p["id"], "tr": p["en"].replace("The gate number", "Kapı").replace("is closed", "kapalı")}
+                           for p in json.loads(user)], ensure_ascii=False)
+
+    def stop(done, total):
+        raise TranslationCancelled("durduruldu")
+
+    monkeypatch.setattr(app_modern.prov, "llm_complete", fake_complete)
+    monkeypatch.setattr(bridge, "_quality_provider", lambda: "openai")
+    monkeypatch.setattr(bridge, "_progress", stop)
+    run_sync(bridge, "editor_fix_review", "gemini")
+    cache = json.loads(bridge._cache_path().read_text(encoding="utf-8"))
+    assert sum(t.startswith("Kapı") for t in cache.values()) == 20, "ilk paketin düzeltmeleri kayıtlı"
+
+
 def test_fix_review_rejects_suggestions_that_break_tags_or_stay_too_long(tmp_path, monkeypatch):
     long_src = "I will wait for you at the gate."
     root = _mv_game(tmp_path / "g", [long_src, r"Take \C[2]this\C[0]."], face="Actor1")
@@ -212,7 +264,7 @@ def test_fix_review_rejects_suggestions_that_break_tags_or_stay_too_long(tmp_pat
     bridge._select_game(str(root))
     run_sync(bridge, "analyze")
     too_long = "Kapıda seni bekleyeceğim " + "ve " * 20 + "işte."
-    app_modern._write_json(bridge._cache_path(), {long_src: too_long, r"Take \C[2]this\C[0].": r"Take \C[2]this\C[0]."})
+    project_store.write_json(bridge._cache_path(), {long_src: too_long, r"Take \C[2]this\C[0].": r"Take \C[2]this\C[0]."})
 
     def fake_complete(provider, system, user, cfg):
         return json.dumps([{"id": p["id"], "tr": {long_src: too_long + " daha da uzun",
@@ -233,7 +285,7 @@ def test_overflow_after_translation_goes_to_the_review_list(tmp_path, monkeypatc
     bridge = make_bridge(tmp_path, monkeypatch, model="gemini")
     bridge._select_game(str(root))
     run_sync(bridge, "analyze")
-    app_modern._write_json(bridge._cache_path(), {long_src: "x" * 60})
+    project_store.write_json(bridge._cache_path(), {long_src: "x" * 60})
     assert bridge._overflow_after_translate(bridge._game) == [], "mesaj yazarken pencereye göre bölünür"
     bridge._save_fit(bridge._game, {long_src: 43})        # yeniden düzenlenemeyen satır (ör. betik içindeki metin)
     assert bridge._overflow_after_translate(bridge._game) == [long_src]
@@ -248,7 +300,7 @@ def test_updated_game_offers_one_click_reapply(tmp_path, monkeypatch):
     bridge._library.upsert(str(root), status="translated", files_stamp="eski")
     run_sync(bridge, "analyze")
     advice = bridge._game["analysis"]["advice"]
-    assert advice[0]["action"] == "reapply" and advice[0]["text"] == app_modern.OUTDATED_NOTE
+    assert advice[0]["action"] == "reapply" and advice[0]["text"] == game_analysis.OUTDATED_NOTE
     run_sync(bridge, "analyze", True)
     assert [a["action"] for a in bridge._game["analysis"]["advice"]].count("reapply") == 1
 
@@ -271,15 +323,7 @@ def test_expensive_cloud_translation_asks_first(tmp_path, monkeypatch):
 
 
 # ── Konuşan karakter bağlamı ────────────────────────────────────────────────
-def test_speaker_note_lists_only_known_speakers_by_index():
-    from languages import speaker_note
-    note = speaker_note(["Hi.", "Hello.", "Bye."], {"Hello.": "Elena", "Bye.": "Jake"}, "de")
-    assert note.endswith("1: Elena, 2: Jake") and "gender" in note
-    assert speaker_note(["Hi."], {}, "tr") == "" and speaker_note(["Hi."], None, "tr") == ""
-    assert "Konuşan karakterler" in speaker_note(["Hi."], {"Hi.": "Elena"}, "tr")
-
-
-def test_renpy_entry_speakers_map_variables_to_names(tmp_path):
+def test_renpy_scene_info_reads_order_speakers_and_places(tmp_path):
     import engine_renpy as er
     tl = tmp_path / "tl"
     tl.mkdir()
@@ -287,11 +331,15 @@ def test_renpy_entry_speakers_map_variables_to_names(tmp_path):
         'translate de s1:\n\n    # e "Hello."\n    e ""\n\n'
         'translate de s2:\n\n    # "Narration."\n    ""\n\n'
         'translate de s3:\n\n    # p "Who am I?"\n    p ""\n\n'
-        'translate de s4:\n\n    # e "Hello."\n    j ""\n', encoding="utf-8")
-    entries, _ = er.collect_empty_entries(tl)
-    names = {"e": "Elena", "j": "Jake", "p": "[player_name]"}
-    assert er.entry_speakers(entries, names) == {"Hello.": "Elena"}, "anlatıcı ve değişken adlı karakter atlanır"
-    assert er.entry_speakers(entries, None) == {}
+        'translate de s4:\n\n    # j "Hello."\n    j ""\n\n'
+        'translate de s5:\n\n    # E "Unknown variable."\n    E ""\n\n'
+        'translate de s6:\n\n    # "Guard" "Halt!"\n    "Guard" ""\n\n'
+        'translate de strings:\n\n    old "Start"\n    new ""\n', encoding="utf-8")
+    order, speakers, places = er.scene_info(tl, {"e": "Elena", "j": "Jake", "p": "[player_name]"})
+    assert order == ["Hello.", "Narration.", "Who am I?", "Unknown variable.", "Halt!", "Start"]
+    assert speakers == {"Hello.": "Elena", "Halt!": "Guard"}, "anlatıcı, değişken adlı ve tanınmayan karakter atlanır"
+    assert places["Start"] == "menu" and places["Hello."] == "text"
+    assert er.scene_info(tl, None)[1] == {"Halt!": "Guard"}
 
 
 def test_cloud_prompt_tells_who_speaks(tmp_path, monkeypatch):
@@ -308,7 +356,7 @@ def test_cloud_prompt_tells_who_speaks(tmp_path, monkeypatch):
     bridge._select_game(str(game))
     run_sync(bridge, "translate")
     items, system = seen[0]
-    index = items.index("Welcome to our village, traveler.\nThe king is waiting for you.")
+    index = 1 + items.index("Welcome to our village, traveler.\nThe king is waiting for you.")
     assert f"{index}: Guard" in system
     assert "Guard" not in json.loads((game / "www/data/Map001.json").read_text(encoding="utf-8"))["events"][1]["pages"][0]["list"][1]["parameters"][0]
 

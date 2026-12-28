@@ -12,10 +12,12 @@ from pathlib import Path
 
 import pytest
 
+import backup_system
 import app_modern
 import archives
 import engine_kag
 import kag_script as k
+import languages
 import providers
 from test_app import make_bridge, run_sync
 
@@ -106,10 +108,10 @@ def test_kirikiri_names_in_brackets_and_encoding_fallback():
 
 
 def test_source_language_detection():
-    assert app_modern.detect_source_language(["こんにちは。", "ありがとう"]) == "ja"
-    assert app_modern.detect_source_language(["안녕하세요"]) == "ko"
-    assert app_modern.detect_source_language(["你好，世界", "再见"]) == "zh-CN"
-    assert app_modern.detect_source_language(["Hello there.", "OK"]) == "en"
+    assert languages.identify(["こんにちは。", "ありがとう"]) == "ja"
+    assert languages.identify(["안녕하세요"]) == "ko"
+    assert languages.identify(["你好，世界", "再见"]) == "zh-CN"
+    assert languages.identify(["Hello there.", "OK"]) == "en"
 
 
 # ── Arşivler ────────────────────────────────────────────────────────────────
@@ -245,7 +247,7 @@ def test_tyrano_folder_game_end_to_end(tmp_path, monkeypatch, fake_ollama):
     monkeypatch.setattr(app_modern.prov, "load_provider_config", lambda: providers.ProviderConfig(ollama_host=fake_ollama))
     assert bridge._select_game(str(root))["engine"] == "tyrano"
     run_sync(bridge, "analyze")
-    assert "Kaynak dil: ja (otomatik algılandı)" in bridge._game["analysis"]["notes"]
+    assert "Kaynak dil: 日本語 (otomatik algılandı)" in bridge._game["analysis"]["notes"]
     run_sync(bridge, "translate")
     text = (root / "data/scenario/scene.ks").read_text(encoding="utf-8")
     assert "TR(さて、ゲームを作ろう。[p])" in text and 'text="TR(いいえ、違います)"' in text
@@ -390,7 +392,7 @@ def test_resume_without_a_backup_does_not_translate_its_own_output(tmp_path, mon
     bridge._select_game(str(root))
     run_sync(bridge, "analyze")
     run_sync(bridge, "translate", 1)
-    assert not app_modern.list_game_backups(root)
+    assert not backup_system.list_game_backups(root)
     run_sync(bridge, "translate")
     text = (root / "data/scenario/scene.ks").read_text(encoding="utf-8")
     cache = json.loads(bridge._cache_path().read_text(encoding="utf-8"))

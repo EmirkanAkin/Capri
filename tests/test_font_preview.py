@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-import app_modern
+import project_store
 import font_preview as fp
 from test_app import make_bridge, make_rpgmaker_game
 
@@ -38,7 +38,7 @@ def test_bridge_preview_only_for_fonts_inside_the_game(tmp_path, monkeypatch):
     assert bridge.font_preview(str(inside)) is out, "aynı font ikinci kez çizilmez"
     assert bridge.font_preview(str(WIN / "arial.ttf")) is None, "oyun klasörü dışı reddedilir"
     assert bridge.font_preview(str(game / "data" / "System.json")) is None
-    monkeypatch.setattr(app_modern, "DATA_DIR", tmp_path / "pc")
+    monkeypatch.setattr(project_store, "DATA_DIR", tmp_path / "pc")
     (tmp_path / "pc" / "fonts").mkdir(parents=True)
     shutil.copy(WIN / "arial.ttf", tmp_path / "pc" / "fonts" / "NotoSans-Regular.ttf")
     bridge._font_prev = None

@@ -9,12 +9,14 @@ taşınır (RGSS, arşiv yoksa dosyaları klasörden okur). `restore()` her şey
 """
 from __future__ import annotations
 
-import json
-import shutil
 import struct
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
+
+import archive_unpack
+from fileio import inside
 
 MAGIC = b"RGSSAD\x00"
 V1_KEY = 0xDEADCAFE
@@ -131,11 +133,6 @@ def read_entry(path: Path, entry: Entry) -> bytes:
         return crypt(f.read(entry.size), entry.key)
 
 
-def _safe_target(root: Path, name: str) -> Optional[Path]:
-    target = (root / name).resolve()
-    return target if root in target.parents else None
-
-
 def extract_data(path: Path, dest: Path, prefix: str = "data/") -> int:
     """Yalnızca Data/ girdilerini dest klasörüne açar (analiz için)."""
     _version, entries = read_index(path)
@@ -144,7 +141,7 @@ def extract_data(path: Path, dest: Path, prefix: str = "data/") -> int:
     for entry in entries:
         if not entry.name.lower().startswith(prefix):
             continue
-        target = _safe_target(dest, entry.name.split("/", 1)[1])
+        target = inside(dest, entry.name.split("/", 1)[1])
         if target:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(read_entry(path, entry))
@@ -159,34 +156,16 @@ def unpack(game_root: Path, log: LogFn = print, progress: Optional[ProgressFn] =
     if not archive:
         raise FileNotFoundError("Oyun klasöründe RGSS arşivi bulunamadı.")
     version, entries = read_index(archive)
-    backup = root / BACKUP_DIR
-    backup.mkdir(parents=True, exist_ok=True)
-    extracted, replaced = [], []
-    with open(archive, "rb") as f:
-        for index, entry in enumerate(entries, 1):
-            target = _safe_target(root, entry.name)
-            if not target:
-                log(f"Atlandı (güvensiz yol): {entry.name}")
-                continue
-            f.seek(entry.offset)
-            data = crypt(f.read(entry.size), entry.key)
-            rel = target.relative_to(root).as_posix()
-            if target.exists():
-                if target.read_bytes() == data:
-                    continue
-                keep = backup / "replaced" / rel
-                keep.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(target), str(keep))
-                replaced.append(rel)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-            extracted.append(rel)
-            if progress and (index % 25 == 0 or index == len(entries)):
-                progress(index, len(entries))
-    shutil.move(str(archive), str(backup / archive.name))
-    manifest = {"archive": archive.name, "version": version, "extracted": extracted, "replaced": replaced}
-    (root / MANIFEST).write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
-    log(f"{archive.name} açıldı: {len(extracted)} dosya çıkarıldı, arşiv yedeğe taşındı.")
+    items = []
+    for entry in entries:
+        target = inside(root, entry.name)
+        if target:
+            items.append((target.relative_to(root).as_posix(), entry.size, partial(read_entry, archive, entry)))
+        else:
+            log(f"Atlandı (güvensiz yol): {entry.name}")
+    manifest = archive_unpack.unpack(root, [archive], items, backup=BACKUP_DIR, manifest=MANIFEST,
+                                     extra={"archive": archive.name, "version": version}, log=log, progress=progress)
+    log(f"{archive.name} açıldı: {len(manifest['extracted'])} dosya çıkarıldı, arşiv yedeğe taşındı.")
     return manifest
 
 
@@ -196,31 +175,10 @@ def is_unpacked(game_root: Path) -> bool:
 
 def restore(game_root: Path, log: LogFn = print) -> int:
     """unpack() işlemini geri alır: çıkarılan dosyaları siler, arşivi ve değişen dosyaları geri koyar."""
-    root = Path(game_root).resolve()
-    manifest_path = root / MANIFEST
-    if not manifest_path.exists():
+    if not is_unpacked(game_root):
         raise FileNotFoundError("Bu oyunda Capri ile açılmış bir arşiv yok.")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    backup = root / BACKUP_DIR
-    removed = 0
-    for rel in manifest["extracted"]:
-        target = _safe_target(root, rel)
-        if target and target.is_file():
-            target.unlink()
-            removed += 1
-    for rel in manifest["replaced"]:
-        src, target = backup / "replaced" / rel, _safe_target(root, rel)
-        if target and src.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(target))
-    shutil.move(str(backup / manifest["archive"]), str(root / manifest["archive"]))
-    for folder in sorted({(root / rel).parent for rel in manifest["extracted"]}, key=lambda p: len(p.parts), reverse=True):
-        while folder != root and folder.is_dir() and not any(folder.iterdir()):
-            folder.rmdir()
-            folder = folder.parent
-    manifest_path.unlink()
-    shutil.rmtree(backup, ignore_errors=True)
-    log(f"Arşiv geri yüklendi: {manifest['archive']} ({removed} çıkarılmış dosya silindi).")
+    removed = archive_unpack.restore(game_root, backup=BACKUP_DIR, manifest=MANIFEST)
+    log(f"Arşiv geri yüklendi ({removed} çıkarılmış dosya silindi).")
     return removed
 
 

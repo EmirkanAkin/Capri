@@ -221,7 +221,7 @@ def test_reader_install_verifies_and_extracts_only_its_package(tmp_path, monkeyp
     assert sorted(p.name for p in folder.iterdir()) == ["LICENSE", "SOURCE.txt", "TypeTreeGeneratorAPI"]
     assert "GPL-3.0" in (folder / "SOURCE.txt").read_text(encoding="utf-8")
     monkeypatch.setattr(U, "READER_WHEEL", {**U.READER_WHEEL, "sha256": "0" * 64})
-    with pytest.raises(ValueError):
+    with pytest.raises(RuntimeError):
         U.install_reader(opener=_opener(data), log=lambda s: None)
     assert (folder / "TypeTreeGeneratorAPI" / "__init__.py").is_file(), "başarısız indirme kurulu sürümü bozmaz"
 
@@ -415,3 +415,34 @@ def test_component_channels_group_array_fields():
     stats = td.decide_channels((U._channel("DialogueData", p), v) for p, v in pairs if p != ["m_Name"])
     assert stats[("comp", "DialogueData", "lines/*/text")].accepted
     assert not stats[("comp", "DialogueData", "lines/*/id")].accepted
+
+
+def test_type_reader_is_shared_between_bundles_and_objects_are_unfrozen(monkeypatch, tmp_path):
+    """Oyunun DLL'leri işte bir kez yüklenir (her Unity sürümü için); eski nesneler iş bitince yine temizlenebilir."""
+    import gc
+    from types import SimpleNamespace
+    made = []
+
+    class Generator:
+        def __init__(self, version):
+            made.append(version)
+
+        def load_dll(self, _data):
+            pass
+
+    monkeypatch.setattr(U, "generator_available", lambda: True)
+    monkeypatch.setattr(U, "_generator_class", lambda: Generator)
+    (tmp_path / "Game_Data" / "Managed").mkdir(parents=True)
+    info = SimpleNamespace(root=tmp_path, data_dir=tmp_path / "Game_Data")
+
+    def bundle(version):
+        return SimpleNamespace(objects=[SimpleNamespace(assets_file=SimpleNamespace(unity_version=version))])
+
+    shared, envs = {}, [bundle("2021.3"), bundle("2021.3"), bundle("2022.1")]
+    assert all(U.attach_generator(env, info, print, shared) for env in envs)
+    assert made == ["2021.3", "2022.1"] and envs[0].typetree_generator is envs[1].typetree_generator
+    before = gc.get_freeze_count()
+    with pytest.raises(ValueError), U._old_objects_frozen():
+        assert gc.get_freeze_count() > before
+        raise ValueError
+    assert gc.get_freeze_count() == 0

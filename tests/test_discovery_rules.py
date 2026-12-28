@@ -61,9 +61,9 @@ def test_bundle_with_json_catalog_is_written_in_place(tmp_path):
     assert unity_typed.backup_files(info, [item]) == [info.streaming_assets_dir / "aa" / "catalog.json"]
 
 
-def test_bundle_with_binary_catalog_or_huge_size_goes_to_runtime(tmp_path, monkeypatch):
+def test_bundle_with_unknown_catalog_or_huge_size_goes_to_runtime(tmp_path, monkeypatch):
     info, _bundle, container, item = _game(tmp_path, "catalog.bin")
-    assert not unity_typed.rewritable(info, container), "ikili katalogda CRC kapatılamaz"
+    assert not unity_typed.rewritable(info, container), "tanınmayan katalogda CRC kapatılamaz"
     assert unity_typed.runtime_only(info, [item]) == [item]
     assert unity_typed.backup_files(info, [item]) == [], "yazılmayacak paket için katalog yedeklenmez"
     info2, _b, container2, item2 = _game(tmp_path / "big", "catalog.json", bundle_size=64)

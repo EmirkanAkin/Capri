@@ -2,8 +2,8 @@
 Capri — Unreal Engine .pak desteği (repak)
 ==========================================
 Metinleri .pak içinde duran oyunlar için açık kaynak `repak` aracı (github.com/trumank/repak)
-kullanılır. Araç uygulamayla gelmez: ilk gerektiğinde kullanıcıya sorulup GitHub'dan indirilir ve
-`tools/repak/` altına kurulur.
+kullanılır. Araç uygulamayla gelmez: ilk gerektiğinde kullanıcıya sorulup GitHub'dan indirilir
+(sabit sürüm, pinned_tools.py) ve `tools/repak/` altına kurulur.
 
 Akış: paketlerdeki .locres dosyaları önbelleğe çıkarılır → çevrilir → `Paks/~mods/` altına
 `zzz_Capri_<dil>_P.pak` yama paketi olarak paketlenir. Oyunun kendi dosyalarına dokunulmaz;
@@ -14,22 +14,22 @@ kapsayıcıları `retoc` (github.com/trumank/retoc) ile aranır. Yama yine klasi
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
-import subprocess
 import zipfile
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-import requests
-
+import pinned_tools
+import processes
+import untranslated
+from engine_unreal import game_locres
+from fileio import atomic_write, atomic_write_text, inside
 from paths import APP_DIR
 
 TOOLS_DIR = APP_DIR / "tools" / "repak"
 RETOC_DIR = APP_DIR / "tools" / "retoc"
-RETOC_REPO = "trumank/retoc"
-REPAK_REPO = "trumank/repak"
-ASSET_SUFFIX = "x86_64-pc-windows-msvc.zip"
 MOD_PREFIX = "zzz_Capri_"
 MANIFEST = "_capri_backups/unreal_pak.json"
 LogFn = Callable[[str], None]
@@ -57,50 +57,28 @@ def retoc_path() -> Optional[Path]:
     return exe if exe.exists() else None
 
 
-def latest_asset(timeout: float = 15, repo: str = REPAK_REPO) -> Dict[str, object]:
-    resp = requests.get(f"https://api.github.com/repos/{repo}/releases/latest", timeout=timeout,
-                        headers={"Accept": "application/vnd.github+json", "User-Agent": "Capri"})
-    resp.raise_for_status()
-    rel = resp.json()
-    asset = next((a for a in rel.get("assets", []) if a["name"].endswith(ASSET_SUFFIX)), None)
-    if not asset:
-        raise RuntimeError(f"{repo} sürümünde Windows paketi bulunamadı.")
-    return {"version": rel.get("tag_name", ""), "url": asset["browser_download_url"], "size": asset.get("size", 0),
-            "digest": asset.get("digest") or ""}
-
-
 def install_repak(log: LogFn = print) -> Path:
     """repak'ı GitHub'dan indirip tools/repak/ altına kurar (yalnızca repak.exe çıkarılır)."""
-    return _install_tool("repak", REPAK_REPO, TOOLS_DIR, log)
+    return _install_tool(pinned_tools.REPAK, TOOLS_DIR, log)
 
 
 def install_retoc(log: LogFn = print) -> Path:
     """retoc'u GitHub'dan indirip tools/retoc/ altına kurar (yalnızca retoc.exe çıkarılır)."""
-    return _install_tool("retoc", RETOC_REPO, RETOC_DIR, log)
+    return _install_tool(pinned_tools.RETOC, RETOC_DIR, log)
 
 
-def _install_tool(tool: str, repo: str, folder: Path, log: LogFn) -> Path:
-    asset = latest_asset(repo=repo)
-    folder.mkdir(parents=True, exist_ok=True)
-    archive = folder / f"{tool}.zip"
-    log(f"{tool} {asset['version']} indiriliyor…")
-    with requests.get(str(asset["url"]), stream=True, timeout=60, headers={"User-Agent": "Capri"}) as resp:
-        resp.raise_for_status()
-        with archive.open("wb") as out:
-            for chunk in resp.iter_content(1 << 16):
-                out.write(chunk)
-    import updater
-    updater.verify_download(archive, int(asset.get("size") or 0), str(asset.get("digest") or ""))
+def _install_tool(tool: pinned_tools.Tool, folder: Path, log: LogFn) -> Path:
+    archive = pinned_tools.fetch(tool, folder, log)
+    exe = folder / f"{tool.label}.exe"
     with zipfile.ZipFile(archive) as zf:
-        member = next((n for n in zf.namelist() if n.lower().endswith(f"{tool}.exe")), None)
+        member = next((n for n in zf.namelist() if n.lower().endswith(exe.name)), None)
         if not member:
-            raise RuntimeError(f"İndirilen pakette {tool}.exe yok.")
-        with zf.open(member) as src, (folder / f"{tool}.exe").open("wb") as out:
-            shutil.copyfileobj(src, out)
+            raise RuntimeError(f"İndirilen pakette {exe.name} yok.")
+        atomic_write(exe, zf.read(member))
     archive.unlink(missing_ok=True)
-    (folder / "VERSION.txt").write_text(str(asset["version"]), encoding="utf-8")
-    log(f"{tool} kuruldu: {folder / f'{tool}.exe'}")
-    return folder / f"{tool}.exe"
+    atomic_write_text(folder / "VERSION.txt", tool.version)
+    log(f"{tool.label} kuruldu: {exe}")
+    return exe
 
 
 def run(args: List[str], aes_key: str = "", timeout: float = 600) -> str:
@@ -119,8 +97,7 @@ def run_retoc(args: List[str], aes_key: str = "", timeout: float = 600) -> str:
 
 def _execute(exe: Path, args: List[str], aes_key: str, timeout: float) -> str:
     cmd = [str(exe)] + (["--aes-key", aes_key] if aes_key else []) + args
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    proc = processes.run(cmd, timeout=timeout)
     if proc.returncode != 0:
         message = (proc.stderr or proc.stdout or "").strip()
         if _UNSUPPORTED.search(message):
@@ -171,10 +148,18 @@ def find_localization(paks: List[Path], source_lang: str, aes_key: str = "", log
             if path.lower().endswith(".locres") and "localization" in parts and len(parts) >= 2 \
                     and parts[-2] in (source_lang.lower(), source_lang.lower().split("-")[0]):
                 owner[path] = pak                       # sonraki paket öncekini ezer (yama paketleri)
-    for path, pak in owner.items():
-        found.setdefault(pak, []).append(path)
+    for path in game_locres(owner):
+        found.setdefault(owner[path], []).append(path)
+    _note_unread(encrypted, unsupported)
     _raise_if_nothing(found, encrypted, unsupported, failed)
     return found
+
+
+def _note_unread(encrypted: List[str], unsupported: List[str]) -> None:
+    """Açılamayan paketler "Çevrilemeyenler" listesine girer (öbür paketler okunmuş olabilir)."""
+    for kind, names in ((untranslated.ENCRYPTED, encrypted), (untranslated.FORMAT, unsupported)):
+        for name in names:
+            untranslated.note(kind, name)
 
 
 def _raise_if_nothing(found: dict, encrypted: list, unsupported: list, failed: list) -> None:
@@ -221,8 +206,10 @@ def find_iostore_localization(paks_dir: Path, source_lang: str, aes_key: str = "
             if match and _is_source_locres(match.group(2), source_lang):
                 owner[re.sub(r"^(\.\./)+", "", match.group(2))] = (utoc, match.group(1))
     found: Dict[Path, List[Tuple[str, str]]] = {}
-    for path, (utoc, chunk) in owner.items():
+    for path in game_locres(owner):
+        utoc, chunk = owner[path]
         found.setdefault(utoc, []).append((chunk, path))
+    _note_unread(encrypted, unsupported)
     _raise_if_nothing(found, encrypted, unsupported, failed)
     return found
 
@@ -232,11 +219,10 @@ def extract_iostore(found: Dict[Path, List[Tuple[str, str]]], out_dir: Path, aes
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
-    root = out_dir.resolve()
     for utoc, entries in found.items():
         for chunk, path in entries:
-            target = (root / path).resolve()
-            if root not in target.parents:
+            target = inside(out_dir, path)
+            if not target:
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             run_retoc(["get", str(utoc), chunk, str(target)], aes_key)
@@ -257,30 +243,24 @@ def extract(found: Dict[Path, List[str]], out_dir: Path, aes_key: str = "") -> L
 
 
 def pack_mod(staging: Path, paks_dir: Path, target_lang: str, version: str = "V11", log: LogFn = print) -> Path:
-    """Çevrilmiş dosyaları Paks/~mods/zzz_Capri_<dil>_P.pak olarak paketler."""
+    """Çevrilmiş dosyaları Paks/~mods/zzz_Capri_<dil>_P.pak olarak paketler. Paket önce oyunun okumadığı bir adla yazılır:
+    yarım kalan .pak oyunun açılmasını engelleyebilir."""
     mods = Path(paks_dir) / "~mods"
     mods.mkdir(exist_ok=True)
     target = mods / f"{MOD_PREFIX}{target_lang.upper()}_P.pak"
-    run(["pack", str(staging), str(target), "--mount-point", "../../../", "--version", version or "V11", "--quiet"])
+    part = target.with_suffix(".capri_tmp")
+    try:
+        run(["pack", str(staging), str(part), "--mount-point", "../../../", "--version", version or "V11", "--quiet"])
+        with open(part, "r+b") as handle:
+            os.fsync(handle.fileno())
+        os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
     log(f"Yama paketi oluşturuldu: {target}")
     return target
 
 
 def write_manifest(game_root: Path, pak: Path, files: List[str]) -> None:
     path = Path(game_root) / MANIFEST
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"pak": str(Path(pak).relative_to(game_root)), "files": files}, indent=1,
-                               ensure_ascii=False), encoding="utf-8")
-
-
-def remove_mod(game_root: Path, log: LogFn = print) -> bool:
-    path = Path(game_root) / MANIFEST
-    if not path.exists():
-        return False
-    data = json.loads(path.read_text(encoding="utf-8"))
-    pak = Path(game_root) / data["pak"]
-    if pak.exists():
-        pak.unlink()
-        log(f"Yama paketi kaldırıldı: {pak.name}")
-    path.unlink()
-    return True
+    atomic_write_text(path, json.dumps({"pak": str(Path(pak).relative_to(game_root)), "files": files}, indent=1,
+                                       ensure_ascii=False))

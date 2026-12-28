@@ -2,7 +2,6 @@
 Ekran çevirisi (OCR), Gemini model zinciri, metin çevirici ve GPU optimizasyonu testleri.
 """
 import json
-import time
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
@@ -10,6 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 import app_modern
 import ocr
 import providers
+import screen_watch
 from test_app import make_bridge
 
 
@@ -62,6 +62,40 @@ def test_gemini_preview_falls_back_to_next_model(monkeypatch):
     assert ok and text == "Merhaba" and tried == ["dead-model", "good-model"]
 
 
+def test_long_gemini_requests_switch_keys_and_skip_removed_models(monkeypatch):
+    models = [f"m{i}" for i in range(9)]
+    monkeypatch.setattr(providers, "gemini_models", lambda key="", refresh=False: models)
+    monkeypatch.setattr(providers, "GEMINI_FALLBACK_MODELS", [])
+    monkeypatch.setattr(providers, "_GEMINI_LAST_GOOD", [])
+    calls, codes = [], {}
+
+    class Resp:
+        def __init__(self, code):
+            self.status_code = code
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": "[]"}]}}]}
+
+    def fake_post(url, headers=None, timeout=0, **kw):
+        name, key = url.split("/models/")[1].split(":")[0], headers["x-goog-api-key"]
+        calls.append((key, name))
+        assert timeout == 90
+        return Resp(codes.get((key, name), codes.get(key, 200)))
+
+    monkeypatch.setattr(providers.requests, "post", fake_post)
+    cfg = providers.ProviderConfig(gemini_keys=["k1", "k2"])
+    codes.update({("k1", "m0"): 404, "k1": 429})
+    assert providers.llm_complete("gemini", "s", "u", cfg) == "[]"
+    assert calls == [("k1", f"m{i}") for i in range(5)] + [("k2", "m1")], "en çok 5 model; sonra öbür anahtar; m0 artık atlanır"
+    assert list(providers.gemini_removed()) == ["m0"]
+    calls.clear()
+    codes.clear()
+    codes.update({"k1": 500})
+    with pytest.raises(RuntimeError):
+        providers.llm_complete("gemini", "s", "u", cfg)
+    assert {k for k, _m in calls} == {"k1"}, "sunucu hatasında öbür anahtarın kotası harcanmaz"
+
+
 # ── OCR çekirdeği ────────────────────────────────────────────────────────────
 @pytest.mark.skipif(not ocr_ok, reason="Windows OCR yok")
 def test_ocr_reads_text_and_groups_paragraphs():
@@ -95,25 +129,16 @@ def test_hotkey_parsing():
     assert ocr.parse_hotkey("T") is None and ocr.parse_hotkey("") is None
 
 
-def test_region_watcher_reports_only_changed_stable_text(monkeypatch):
-    frames = [text_shot([(20, "First line of dialogue.")])] * 3 + [text_shot([(20, "Second line arrives now.")])] * 3
-    frames += [frames[-1]] * 20
-    it = iter(frames)
-    monkeypatch.setattr(ocr, "capture", lambda *a: next(it))
-    texts = []
-
-    class FakeOCR:
-        @staticmethod
-        def recognize(shot, lang):
-            return ocr.OcrResult([ocr.OcrLine("Second" if shot is frames[3] else "First", 0, 0, 10, 10)], 1.0, "tr")
-
-    monkeypatch.setattr(ocr, "OCR", FakeOCR)
-    watcher = ocr.RegionWatcher((0, 0, 10, 10), "en", lambda t, ms: texts.append(t), interval=0.15)
-    watcher.interval = 0.01
-    watcher.start()
-    time.sleep(0.6)
-    watcher.stop()
-    assert texts == ["First", "Second"], "her yeni metin yalnızca bir kez bildirilmeli"
+def test_lines_are_read_in_order_and_height_jitter_does_not_split():
+    # Satır yüksekliği harflere göre değişir; eskiden yuvarlama komşu iki satırı yer değiştirebiliyordu
+    lines = [ocr.OcrLine("nicer before long.", 3, 178, 126, 20), ocr.OcrLine("I'll be flying something much", 17, 160, 529, 18)]
+    assert ocr.OcrResult(lines).paragraphs() == ["I'll be flying something much nicer before long."]
+    same_row = [ocr.OcrLine("right half", 300, 21, 90, 18), ocr.OcrLine("Left and", 10, 20, 100, 20)]
+    assert ocr.OcrResult(same_row).paragraphs() == ["Left and right half"]
+    log = [ocr.OcrLine("Takes 5 fire damage from the drake", 0, 26, 300, 16), ocr.OcrLine("Takes no more on a run", 0, 46, 240, 12)]
+    assert len(ocr.OcrResult(log).paragraphs()) == 1
+    title = [ocr.OcrLine("Chapter One", 0, 10, 300, 40), ocr.OcrLine("The storm was getting worse", 0, 56, 300, 20)]
+    assert len(ocr.OcrResult(title).paragraphs()) == 2, "belirgin biçimde büyük başlık ayrı kalır"
 
 
 # ── Köprü: OCR akışı (sahte pencerelerle) ───────────────────────────────────
@@ -179,13 +204,40 @@ def test_bridge_ocr_select_translate_and_pin(tmp_path, monkeypatch):
     bridge.ocr_selected(0.0, 0.0, 0.4, 0.1)
     assert calls == ["The door is locked."]
     # Sabitle: izleyici başlar, pencere görünür
-    monkeypatch.setattr(ocr, "RegionWatcher", lambda *a, **k: type("W", (), {"start": lambda s: None, "stop": lambda s: None, "running": True, "paused": False})())
+    monkeypatch.setattr(screen_watch, "AreaWatcher", FakeWatcher)
     bridge.ocr_pin_last()
     assert windows["pin"].visible and not windows["popup"].visible
-    bridge._pin_on_text("New subtitle line.", 5.0)
-    assert payloads(windows["pin"], "OCRPIN.update")[-1]["translation"] == "TR: New subtitle line."
+    watcher = bridge._pin_watcher
+    watcher.say(0, "New subtitle line.")
+    assert payloads(windows["pin"], "OCRPIN.update")[-1]["items"] == ["TR: New subtitle line."]
     bridge.ocr_pin_stop()
     assert not windows["pin"].visible
+    count = len(windows["pin"].js)
+    watcher.on_event("ready", 0)
+    assert len(windows["pin"].js) == count, "kapatılan izleyicinin geç gelen olayı yok sayılır"
+
+
+class FakeWatcher:
+    """screen_watch.AreaWatcher'ın yerine: olayları test gönderir."""
+
+    def __init__(self, rects, read, on_event, ignored=(), interval=0.35, hwnd=None):
+        self.areas = [screen_watch.Area(tuple(r)) for r in rects]
+        self.ignored, self.interval, self.hwnd, self.window = list(ignored), interval, hwnd, hwnd
+        self.on_event, self.running, self.paused, self.visible = on_event, True, False, True
+
+    def start(self):
+        pass
+
+    def stop(self):
+        self.running = False
+
+    def say(self, index, text):
+        area = self.areas[index]
+        area.shot = text_shot([(20, text)], size=(area.rect[2], area.rect[3]))
+        area.result = ocr.OcrResult([ocr.OcrLine(text, 24, 20, 300, 30)], 5.0, "tr")
+        area.settler.feed(text, 0)
+        assert area.settler.feed(text, 99) == "ready"
+        self.on_event("ready", index)
 
 
 def test_translate_text_page(tmp_path, monkeypatch):
@@ -229,3 +281,41 @@ def test_optimize_gpu_enables_tf32_and_reports(tmp_path, monkeypatch):
     res = bridge.optimize_gpu(preload=False, silent=True)
     assert res["ok"] and res["tflops"] > 1 and res["vram_total"] > 1
     assert torch.backends.cuda.matmul.allow_tf32 and torch.backends.cudnn.benchmark
+
+
+def test_letters_of_another_language_pack_are_removed():
+    """Türkçe Windows paketi İngilizce yazıyı okuyunca Türkçe harfler ve bozuk oklar karışır."""
+    fit = ocr.fit_to_language
+    assert fit("The first thing is tö feel what â corner is", "en", "tr") == "The first thing is to feel what a corner is"
+    assert fit("jump -7 drop down -ş climb", "en", "tr") == "jump -> drop down -> climb"
+    assert fit("Armor -7", "en", "tr") == "Armor -7", "tek başına -7 sayı olabilir"
+    assert fit("İki kapı -ş", "tr", "tr") == "İki kapı -ş", "oyunun kendi dilinin paketi"
+    assert fit("Größe ğ", "de", "tr") == "Größe g" and fit("Où ça ş", "fr", "tr") == "Où ça s"
+    assert fit("「こんにちは」ş", "ja", "tr") == "「こんにちは」ş" and fit("tö", "auto", "tr") == "tö"
+
+
+def test_popup_offers_the_better_reader_and_reads_again(tmp_path, monkeypatch):
+    import ocr_pp
+    bridge = make_bridge(tmp_path, monkeypatch, model="gemini", source="en")
+    windows = {k: FakeWindow() for k in ("select", "popup", "pin")}
+    bridge.set_ocr_windows(windows, (1920, 1080), 1.0)
+    ready = []
+    monkeypatch.setattr(ocr.OCR, "languages", lambda: ["tr"])
+    monkeypatch.setattr(ocr_pp, "ready", lambda: bool(ready))
+    monkeypatch.setattr(ocr_pp, "install", lambda **k: ready.append(1))
+    monkeypatch.setattr(bridge, "_ask", lambda *a, **k: pytest.fail("düğme onayın kendisidir"))
+    monkeypatch.setattr(bridge, "_run_task", lambda label, task: (task(), True)[1])
+    monkeypatch.setattr(app_modern.prov, "translate_single_text", lambda text, *a, **k: (True, "TR " + text, 5))
+    sizes = []
+    monkeypatch.setattr(bridge, "_read_screen", lambda shot: (sizes.append((shot.width, shot.height)),
+                        ocr.OcrResult([ocr.OcrLine("good" if ready else "bad", 0, 0, 50, 20)]))[1])
+    bridge._ocr_shot = shot = ocr.Shot(bytes(400 * 200 * 4), 400, 200, 100, 0)
+    rect = (150, 20, 200, 60)
+    bridge._ocr_once(shot.crop(50, 20, 250, 80), rect)
+    assert payloads(windows["popup"], "OCRPOP.show")[-1]["advice"] == ocr_pp.DOWNLOAD_MB
+    assert bridge.install_ocr_reader(True)
+    last = payloads(windows["popup"], "OCRPOP.show")[-1]
+    assert last["translation"] == "TR good" and last["advice"] == 0 and sizes == [(200, 60)] * 2
+    bridge.ocr_hide("popup")
+    bridge._popup_reread()
+    assert len(sizes) == 2, "kapatılmış pencere için yeniden okunmaz"

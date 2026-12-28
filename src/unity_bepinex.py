@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from engine_common import LogFn
+from fileio import atomic_write_text
 
 
 def detect_unity_architecture(game_root: Path) -> Tuple[str, str]:
@@ -131,7 +132,7 @@ def sync_cache_to_bepinex(
             variants += key not in existing or existing[key] == key
             existing[key] = value
     lines = [f"{unity_xunity.escape(k)}={unity_xunity.escape(v)}" for k, v in existing.items()]
-    target_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    atomic_write_text(target_file, "\n".join(lines) + "\n", newline="\r\n")
     log(f"BepInEx çeviri dosyası güncellendi: {target_file.name} (toplam {len(lines)} satır, +{added} yeni, "
         f"{changed} güncellendi" + (f", {patterns} değişkenli satır kalıbı" if patterns else "")
         + (f", {variants} büyük/küçük harf biçimi" if variants else "") + ")")
@@ -178,7 +179,7 @@ def set_font_fallback(game_root: Path, target_lang: str = "tr", log: LogFn = pri
         text = section.sub("[Behaviour]\n" + line, text, count=1)
     else:
         text = text.rstrip("\n") + "\n\n[Behaviour]\n" + line + "\n"
-    config.write_text(text, encoding="utf-8")
+    atomic_write_text(config, text, newline="\r\n")
     log(f"TextMeshPro yedek fontu: {fallback_font(target_lang)} (oyunun fontunda olmayan harfler buradan çizilir)")
     return config
 
@@ -230,6 +231,6 @@ ForceUIResizing=True
 OverrideFont=
 FallbackFontTextMeshPro={fallback_font(target_lang)}
 """
-    config_file.write_text(config_content, encoding="utf-8")
+    atomic_write_text(config_file, config_content, newline="\r\n")
     log(f"BepInEx AutoTranslator yapılandırması hazırlandı: {config_file.name}")
     return config_file

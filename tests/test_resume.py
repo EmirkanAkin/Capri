@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+import backup_system
+import translation_job
 import app_modern
 import providers
 import test_godot
@@ -84,7 +86,7 @@ def test_update_while_paused_keeps_the_new_files(tmp_path, monkeypatch, fake_oll
     """Denemeden sonra mağaza güncellemesi: yeni dosyanın üzerine eski yedek yazılmaz, orijinale dönünce yenisi gelir."""
     bridge, root, before = _open(tmp_path / "g", monkeypatch, fake_ollama, GAMES[engine], True)
     run_sync(bridge, "translate", TRIAL.get(engine, 1))
-    backup = app_modern.list_game_backups(root)[0]
+    backup = backup_system.list_game_backups(root)[0]
     manifest = json.loads((backup.path / "manifest.json").read_text(encoding="utf-8"))
     for item in manifest["files"]:                     # güncelleme: yeni sürümün çevrilmemiş dosyaları
         (root / item["rel_path"]).write_bytes(before[item["rel_path"]] + b"\n")
@@ -113,7 +115,7 @@ def test_resume_after_a_power_cut_while_writing(tmp_path, monkeypatch, fake_olla
     _power_cut(bridge)
     run_sync(bridge, "translate")
     assert _files(root) == wanted
-    assert len(app_modern.list_game_backups(root)) == 1, "yarım dosyalar orijinal diye yedeklenmez"
+    assert len(backup_system.list_game_backups(root)) == 1, "yarım dosyalar orijinal diye yedeklenmez"
     run_sync(bridge, "restore_backup", "")
     assert _files(root) == before
 
@@ -124,8 +126,8 @@ def test_update_after_a_power_cut_is_not_overwritten(tmp_path, monkeypatch, fake
     bridge, root, before = _open(tmp_path / "g", monkeypatch, fake_ollama, GAMES["mv"], True)
     run_sync(bridge, "translate", 1)
     _power_cut(bridge)
-    backup = app_modern.list_game_backups(root)[0]
-    later = time.time() + app_modern.WRITE_WINDOW + 60
+    backup = backup_system.list_game_backups(root)[0]
+    later = time.time() + translation_job.WRITE_WINDOW + 60
     for item in json.loads((backup.path / "manifest.json").read_text(encoding="utf-8"))["files"]:
         path = root / item["rel_path"]
         path.write_bytes(before[item["rel_path"]] + b"\n")
@@ -156,7 +158,7 @@ def test_applying_edits_while_paused_is_not_taken_for_an_update(tmp_path, monkey
     run_sync(bridge, "translate")
     entry = bridge._library.get(bridge._game["root"])
     assert entry["status"] == "translated" and not entry.get("files_changed_at")
-    assert len(app_modern.list_game_backups(root)) == 1, "orijinal yedek geçerli kalır, çevirili dosyalar yedeklenmez"
+    assert len(backup_system.list_game_backups(root)) == 1, "orijinal yedek geçerli kalır, çevirili dosyalar yedeklenmez"
     run_sync(bridge, "restore_backup", "")
     assert _files(root) == before
 
@@ -192,10 +194,10 @@ def test_restore_while_the_game_is_open_touches_nothing(tmp_path, monkeypatch, f
     translated = _files(root)
     errors = []
     monkeypatch.setattr(bridge, "_task_failed", lambda label, info, tone: errors.append((info["hint"], tone)))
-    names = json.loads((app_modern.list_game_backups(root)[0].path / "manifest.json").read_text(encoding="utf-8"))["files"]
+    names = json.loads((backup_system.list_game_backups(root)[0].path / "manifest.json").read_text(encoding="utf-8"))["files"]
     with open(root / names[-1]["rel_path"], "rb"):
         run_sync(bridge, "restore_backup", "")
-    assert _files(root) == translated and errors == [(app_modern.FILES_IN_USE, "warn")]
+    assert _files(root) == translated and errors == [(backup_system.FILES_IN_USE, "warn")]
     run_sync(bridge, "restore_backup", "")
     assert _files(root) == before
 
@@ -227,7 +229,7 @@ def _store_update(root, before):
     """Mağaza güncellemesi: çevrilen dosyaların yeni sürümü gelir. Güncel dosyaları döndürür."""
     import os
     import time
-    backup = app_modern.list_game_backups(root)[-1]
+    backup = backup_system.list_game_backups(root)[-1]
     later = time.time() + 5
     for item in json.loads((backup.path / "manifest.json").read_text(encoding="utf-8"))["files"]:
         path = root / item["rel_path"]
@@ -295,3 +297,18 @@ def test_update_that_replaces_only_some_files(tmp_path, monkeypatch, fake_ollama
     assert "prince" in text and "TR(" in text and "TR(TR(" not in text
     run_sync(bridge, "restore_backup", "")
     assert _files(root) == wanted
+
+
+def test_backup_of_the_previous_version_is_marked_and_asked_about(tmp_path, monkeypatch, fake_ollama):
+    bridge, root, before = _open(tmp_path / "g", monkeypatch, fake_ollama, GAMES["mv"], True)
+    run_sync(bridge, "translate")
+    assert [b["old"] for b in bridge.list_backups()] == [False]
+    updated = _store_update(root, before)
+    assert [b["old"] for b in bridge.list_backups()] == [True], "güncelleme yedekler sayfasında da fark edilir"
+    asked = []
+    monkeypatch.setattr(bridge, "_ask", lambda title, text, *a: asked.append(text) and False)
+    run_sync(bridge, "restore_backup", bridge.list_backups()[0]["path"])
+    assert "güncellenmeden önceki" in asked[0] and _files(root) == updated, "onay verilmeden dokunulmaz"
+    monkeypatch.setattr(bridge, "_ask", lambda *a, **k: True)
+    run_sync(bridge, "translate")
+    assert sorted(b["old"] for b in bridge.list_backups()) == [False, True]

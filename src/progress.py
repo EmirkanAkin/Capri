@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, Optional, Tuple
 
+import cloud_models
+
 # Başlangıç hızları: karakter/sn, tek iş parçacığı (Gemini: anahtar başına). Gerçek çevirilerden öğrenilip güncellenir.
 PRIOR_CPS = {"gemini": 900, "openai": 200, "anthropic": 200, "deepl": 1500, "ollama": 50, "opus": 2500, "nllb": 1500,
              "deepseek": 150, "mistral": 250, "xai": 200, "groq": 1200, "openrouter": 200, "cerebras": 1500,
@@ -96,35 +98,36 @@ def estimate(model: str, chars: int, workers: int = 1, gpu: bool = True,
     return {"seconds": round(seconds, 1), "text": format_estimate(seconds), "basis": "learned" if learned else "prior"}
 
 
-# Yaklaşık fiyatlar (USD / 1M token; DeepL: / 1M karakter). Fiyatlar değişir; arayüzde "yaklaşık" yazar.
-PRICES = [
-    ("gpt-4o-mini", 0.15, 0.60), ("gpt-4.1-nano", 0.10, 0.40), ("gpt-4.1-mini", 0.40, 1.60), ("gpt-4.1", 2.00, 8.00),
-    ("gpt-4o", 2.50, 10.00), ("gpt-5-nano", 0.05, 0.40), ("gpt-5-mini", 0.25, 2.00), ("gpt-5", 1.25, 10.00),
-    ("claude-3-5-haiku", 0.80, 4.00), ("claude-haiku", 1.00, 5.00), ("claude-3-haiku", 0.25, 1.25),
-    ("claude-sonnet", 3.00, 15.00), ("claude-3-5-sonnet", 3.00, 15.00), ("claude-opus", 15.00, 75.00),
-]
+# Yaklaşık maliyet: modellerin token fiyatı cloud_models.py'de; fiyatlar değişir, arayüzde "yaklaşık" yazar.
 DEEPL_PER_MILLION_CHARS = 25.0
 CHARS_PER_TOKEN = 3.5
-OVERHEAD = 1.25    # sistem talimatı, JSON biçimi ve yeniden denemeler
+# 40 satırlık paketlerde ölçüldü (17 oyunun belleği): giden metnin her harfine talimat, numaralı JSON ve bağlam (terimler,
+# komşu satırlar; isteğin yaklaşık onda biri) eklenir; yanıtta çeviri biraz uzar ve numaralar da yazılır.
+IN_PER_CHAR = 2.7
+OUT_PER_CHAR = 1.5
+
+
+def money(usd: float) -> str:
+    return "1 sentten az" if usd < 0.01 else f"yaklaşık {usd:.2f} $".replace(".", ",")
 
 
 def estimate_cost(provider: str, model: str, chars: int) -> Optional[Dict[str, Any]]:
-    """Ücretli API'ler için yaklaşık maliyet; ücretsiz/yerel motorlar ve bilinmeyen modeller için None."""
+    """Bulut API'leri için yaklaşık maliyet; yerel motorlar ve fiyatı bilinmeyen modeller için None. Ücretsiz kotası
+    olan sağlayıcıda anahtarın ücretli olup olmadığı bilinmez: iki durum da yazılır."""
     if chars <= 0:
         return None
     if provider == "deepl":
         usd = chars / 1_000_000 * DEEPL_PER_MILLION_CHARS
-    elif provider in ("openai", "anthropic"):
-        name = (model or "").lower()
-        match = next((p for p in sorted(PRICES, key=lambda p: -len(p[0])) if name.startswith(p[0])), None)
-        if not match:
-            return None
-        tokens_in = chars / CHARS_PER_TOKEN * OVERHEAD
-        tokens_out = chars * 1.2 / CHARS_PER_TOKEN
-        usd = (tokens_in * match[1] + tokens_out * match[2]) / 1_000_000
     else:
-        return None
-    text = "1 sentten az" if usd < 0.01 else f"yaklaşık {usd:.2f} $".replace(".", ",")
+        price = cloud_models.price(provider, model)
+        if not price:
+            return None
+        tokens_in = chars * IN_PER_CHAR / CHARS_PER_TOKEN
+        tokens_out = chars * OUT_PER_CHAR / CHARS_PER_TOKEN
+        usd = (tokens_in * price[0] + tokens_out * price[1]) / 1_000_000
+    text = money(usd)
+    if provider in cloud_models.FREE_TIER:
+        text = f"ücretsiz kotada 0 $, ücretli anahtarda {text}"
     return {"usd": round(usd, 4), "text": text}
 
 

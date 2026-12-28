@@ -6,7 +6,7 @@ Ek model gerektirmez; küçük bir alanı ~5-15 ms'de tanır.
 
 - `capture()` / `capture_monitor()` : mss ile hızlı ekran görüntüsü (BGRA)
 - `recognize()`                    : BGRA görüntüden satır/paragraf çıkarır
-- `RegionWatcher`                  : sabitlenmiş alanı izler, değişince yeniden okur
+- `WindowAnchor`                   : izlenen alanı oyun penceresiyle birlikte taşır (izleme döngüsü: screen_watch.py)
 - `list_windows()` / `capture_window()`: oyun penceresini listeden seçip yalnız onu okur (üstündeki pencereler karışmaz)
 - `find_subtitle_area()`           : pencerede altyazının/diyalog kutusunun yerini bulur
 - `HotkeyManager`                  : sistem geneli kısayollar (RegisterHotKey)
@@ -15,15 +15,17 @@ Ek model gerektirmez; küçük bir alanı ~5-15 ms'de tanır.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ctypes
 import ctypes.wintypes as wt
 import io
 import re
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 _local = threading.local()
 
@@ -165,33 +167,95 @@ class OcrResult:
     def text(self) -> str:
         return "\n".join(self.paragraphs())
 
-    def paragraphs(self) -> List[str]:
-        """Dikey boşluğa göre satırları paragraflara birleştirir (diyalog kutuları tek paragraf olur)."""
+    def rows(self) -> List[OcrLine]:
+        """Okuma sırası: yukarıdan aşağıya; orta çizgileri birbirine yakın parçalar aynı satırdır ve soldan sağa dizilir."""
+        rows: List[List[OcrLine]] = []
+        for line in sorted(self.lines, key=lambda l: l.y + l.h / 2):
+            last = rows[-1][0] if rows else None
+            if last and abs((line.y + line.h / 2) - (last.y + last.h / 2)) < 0.5 * min(line.h, last.h):
+                rows[-1].append(line)
+            else:
+                rows.append([line])
+        return [line for row in rows for line in sorted(row, key=lambda l: l.x)]
+
+    def groups(self) -> List[List[OcrLine]]:
+        """Dikey boşluğa ve yazı boyuna göre paragraflar (diyalog kutusu tek paragraf olur)."""
         if not self.lines:
             return []
-        lines = sorted(self.lines, key=lambda l: (round(l.y / max(4.0, l.h * 0.6)), l.x))
+        lines = self.rows()
         paras: List[List[OcrLine]] = [[lines[0]]]
         for prev, cur in zip(lines, lines[1:]):
             gap = cur.y - (prev.y + prev.h)
-            same_size = abs(cur.h - prev.h) < max(prev.h, cur.h) * 0.2
+            # Satır kutusu harflere göre değişir ("no one" alçak, "Why?" yüksek): yalnız belirgin fark başka boydur
+            same_size = abs(cur.h - prev.h) < max(prev.h, cur.h) * 0.3
             # Konuşmacı adı gibi kısa etiketler ("Elena", "Captain Rex") diyalogdan ayrı tutulur
             label = len(prev.text.split()) <= 3 and not prev.text.rstrip().endswith((".", ",", "!", "?", "…", ":", ";", "-"))
-            if gap > max(prev.h, cur.h) * 0.9 or not same_size or (label and len(paras[-1]) == 1):
+            same_row = gap < -0.5 * min(prev.h, cur.h)
+            if not same_row and (gap > max(prev.h, cur.h) * 0.9 or not same_size or (label and len(paras[-1]) == 1)):
                 paras.append([cur])
             else:
                 paras[-1].append(cur)
+        return paras
+
+    def paragraphs(self) -> List[str]:
         out = []
-        for group in paras:
+        for group in self.groups():
             text = " ".join(l.text.strip() for l in group).replace(" - ", "-").strip()
             if text:
                 out.append(text)
         return out
 
 
+_PACK_TAGS = {"zh-cn": ("zh-cn", "zh-hans"), "zh-tw": ("zh-tw", "zh-hant")}      # Windows paketinin adı bölgeli olabilir
+_SCRIPTS = {"ja": "ja", "ko": "ko", "zh": "zh", "ru": "kiril", "uk": "kiril", "ar": "arap"}      # diğerleri Latin
+
+
+def pack_for(source_lang: str, installed: List[str]) -> Optional[str]:
+    """Kaynak dilin yüklü Windows OCR paketi; yoksa None."""
+    lang = (source_lang or "").lower()
+    names = _PACK_TAGS.get(lang, (lang,)) if lang and lang != "auto" else ()
+    return next((tag for tag in installed if tag.lower().startswith(names)), None) if names else None
+
+
+def missing_pack(source_lang: str, installed: List[str]) -> str:
+    """Kaynak dilin paketi yoksa sonucu: "unreadable" (o alfabeyi okuyan paket yok) ya da "weak" (aynı alfabenin başka
+    paketiyle okunur, harf hataları olabilir). Paket varsa ya da dil otomatikse ""."""
+    if not installed or (source_lang or "auto") == "auto" or pack_for(source_lang, installed):
+        return ""
+    def script(lang: str) -> str:
+        return _SCRIPTS.get(lang.split("-")[0].lower(), "latin")
+    return "weak" if any(script(tag) == script(source_lang) for tag in installed) else "unreadable"
+
+
+_ARROW = re.compile(r"(?<!\S)[-–—][ş»›](?!\S)")
+_ARROW_OR_NUMBER = re.compile(r"(?<!\S)[-–—][ş»›7](?!\S)")
+
+
+def fit_to_language(text: str, source_lang: str, pack: str) -> str:
+    """
+    Oyunun dilini başka bir Latin dilinin paketi okuduysa o dilin harfleri metne karışır (Türkçe paketle İngilizce: "tö",
+    "â", "->" yerine "-ş"). Kaynak dilde olmayan harf temeline iner, ok işareti geri konur. Tek başına "-7" bir sayı da
+    olabilir: yalnızca aynı metinde kesin bir ok varsa oktur.
+    """
+    from languages import LANGUAGE_CHARS
+    source = (source_lang or "").split("-")[0].lower()
+    if source not in LANGUAGE_CHARS or source in _SCRIPTS or pack.split("-")[0].lower() == source:
+        return text
+    own = set(LANGUAGE_CHARS[source] + LANGUAGE_CHARS[source].upper())
+    if "ş" not in own and _ARROW.search(text):
+        text = _ARROW_OR_NUMBER.sub("->", text)
+
+    def plain(char: str) -> str:
+        if char < "\x80" or char in own or not char.isalpha():
+            return char
+        base = {"ı": "i"}.get(char) or unicodedata.normalize("NFD", char)[0]
+        return base if base < "\x80" else char
+    return "".join(map(plain, text))
+
+
 class OcrEngineWrapper:
     def __init__(self):
-        self._engines: Dict[str, object] = {}
-        self._lock = threading.Lock()
+        self._idle: Dict[str, List[Any]] = {}       # dil → boştaki okuyucular
 
     @staticmethod
     def available() -> Tuple[bool, str]:
@@ -208,20 +272,24 @@ class OcrEngineWrapper:
         from winrt.windows.media.ocr import OcrEngine
         return [l.language_tag for l in OcrEngine.available_recognizer_languages]
 
-    def _engine(self, source_lang: str):
+    @contextlib.contextmanager
+    def _engine(self, source_lang: str) -> Iterator[Any]:
+        """Boştaki bir okuyucu, iş bitince geri konur. Windows'un okuyucusu aynı anda tek okuma yapar: analiz oyunun
+        resimlerine bakarken ekran çevirisi kullanılabilsin diye her eşzamanlı okuma kendi okuyucusunu alır."""
         from winrt.windows.globalization import Language
         from winrt.windows.media.ocr import OcrEngine
-        key = source_lang or "auto"
-        with self._lock:
-            engine = self._engines.get(key)
-            if engine is None:
-                match = next((t for t in self.languages() if source_lang and t.lower().startswith(source_lang.lower())), None)
-                engine = OcrEngine.try_create_from_language(Language(match)) if match else None
-                engine = engine or OcrEngine.try_create_from_user_profile_languages()
-                self._engines[key] = engine
-            return engine
+        idle = self._idle.setdefault(source_lang or "auto", [])
+        try:
+            engine = idle.pop()
+        except IndexError:
+            match = pack_for(source_lang, self.languages())
+            engine = OcrEngine.try_create_from_language(Language(match)) if match else None
+            engine = engine or OcrEngine.try_create_from_user_profile_languages()
+        yield engine                                 # okuma hata verdiyse geri konmaz: durumu bilinmiyor
+        idle.append(engine)
 
-    def recognize(self, shot: Shot, source_lang: str = "en") -> OcrResult:
+    def recognize(self, shot: Shot, source_lang: str = "en", thorough: bool = True) -> OcrResult:
+        """thorough=False: zayıf okumada görüntünün başka hâlleri denenmez (çok resme hızla bakarken)."""
         from winrt.windows.graphics.imaging import BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap
         from winrt.windows.storage.streams import DataWriter
         started = time.perf_counter()
@@ -234,9 +302,7 @@ class OcrEngineWrapper:
             img = Image.frombuffer("RGBA", (width, height), bgra, "raw", "RGBA", 0, 1)
             img = img.resize((int(width * scale), int(height * scale)), Image.BICUBIC)
             bgra, width, height = img.tobytes(), img.width, img.height
-        engine = self._engine(source_lang)
-
-        def read(data: bytes) -> List[OcrLine]:
+        def read(engine: Any, data: bytes) -> List[OcrLine]:
             async def run():
                 writer = DataWriter()
                 writer.write_bytes(data)
@@ -256,15 +322,20 @@ class OcrEngineWrapper:
                 found.append(OcrLine(line.text, min(xs) / scale, min(ys) / scale, (x2 - min(xs)) / scale, (y2 - min(ys)) / scale))
             return found
 
-        lines = read(bgra)
-        if _weak_reading(lines):
-            # Gündüz sahnesi, konturlu/sarı altyazı: yazıyı ayıklayıp beyaz zemine siyah olarak yeniden oku, en iyisini seç
-            for variant in subtitle_variants(bgra, width, height):
-                candidate = read(variant)
-                if _reading_quality(candidate) > _reading_quality(lines):
-                    lines = candidate
+        with self._engine(source_lang) as engine:
+            lines = read(engine, bgra)
+            if thorough and _weak_reading(lines):
+                # Gündüz sahnesi, konturlu/sarı altyazı: yazıyı ayıklayıp beyaz zemine siyah olarak yeniden oku, en iyisini seç
+                for variant in subtitle_variants(bgra, width, height):
+                    candidate = read(engine, variant)
+                    if _reading_quality(candidate) > _reading_quality(lines):
+                        lines = candidate
+            language = engine.recognizer_language.language_tag
         lines = _drop_cut_lines(lines, shot.height)
-        return OcrResult(lines, (time.perf_counter() - started) * 1000, engine.recognizer_language.language_tag)
+        whole = fit_to_language("\n".join(line.text for line in lines), source_lang, language)    # satır sayısı değişmez
+        for line, text in zip(lines, whole.split("\n")):
+            line.text = text
+        return OcrResult(lines, (time.perf_counter() - started) * 1000, language)
 
 
 def _reading_quality(lines: List[OcrLine]) -> int:
@@ -396,12 +467,8 @@ OCR = OcrEngineWrapper()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Sabitlenmiş alan izleyici
+# Oyun penceresi
 # ═══════════════════════════════════════════════════════════════════════════════
-
-CHANGE_THRESHOLD = 0.02  # değişen piksel yüzdesi (OCR ucuz: ~5 ms; aynı metin yeniden çevrilmez)
-MAX_UNSTABLE_FRAMES = 3   # hareketli arka planda en fazla bu kadar kare beklenir
-
 
 class Win32Windows:
     """WindowAnchor'ın kullandığı pencere sorguları (testlerde sahtesiyle değiştirilir)."""
@@ -440,6 +507,23 @@ class Win32Windows:
         self.u.GetWindowTextW(hwnd, buf, 256)
         return buf.value
 
+    def foreground(self) -> int:
+        return int(self.u.GetForegroundWindow() or 0)
+
+    def exe(self, hwnd: int) -> str:
+        """Pencerenin programı (yalnızca dosya adı, küçük harf); okunamazsa ""."""
+        k = ctypes.windll.kernel32
+        k.OpenProcess.restype = wt.HANDLE
+        handle = k.OpenProcess(0x1000, False, self.pid(hwnd))               # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ""
+        try:
+            buf, size = ctypes.create_unicode_buffer(1024), wt.DWORD(1024)
+            ok = k.QueryFullProcessImageNameW(wt.HANDLE(handle), 0, buf, ctypes.byref(size))
+            return buf.value.replace("/", "\\").rsplit("\\", 1)[-1].lower() if ok else ""
+        finally:
+            k.CloseHandle(wt.HANDLE(handle))
+
     def top_level(self) -> List[int]:
         """Görünen, başlıklı, araç penceresi ya da gizlenmiş (cloaked) olmayan üst düzey pencereler, öndekinden başlayarak."""
         out: List[int] = []
@@ -472,9 +556,26 @@ def list_windows(api: Optional[object] = None, own_pid: Optional[int] = None) ->
     return out
 
 
+def match_window(windows: List[Dict[str, object]], title: str) -> Optional[int]:
+    """Hatırlanan başlıkla açık pencere: önce birebir aynı başlık; yoksa yalnızca sayıları (FPS, sürüm) farklı tek
+    pencere. Birden çok aday varsa hiçbiri seçilmez."""
+    title = (title or "").strip()
+    if not title:
+        return None
+    for w in windows:
+        if str(w.get("title") or "").strip() == title:
+            return int(w["hwnd"])
+    loose = re.sub(r"\d+", "#", title.casefold())
+    if not re.search(r"[^\W\d_]", loose):
+        return None
+    hits = [w for w in windows if re.sub(r"\d+", "#", str(w.get("title") or "").strip().casefold()) == loose]
+    return int(hits[0]["hwnd"]) if len(hits) == 1 else None
+
+
 class WindowAnchor:
-    """Sabitlenen alanın altındaki oyun penceresi. Pencere taşınınca alan da aynı miktarda kayar; küçültülmüşken
-    izleme bekler; pencere kapanınca alan son yerinde kalır. Capri'nin kendi pencereleri ve masaüstü sayılmaz."""
+    """Sabitlenen alanın altındaki oyun penceresi. Pencere taşınınca alan da aynı miktarda kayar, boyutu değişince
+    onunla ölçeklenir; küçültülmüşken izleme bekler; pencere kapanınca alan son yerinde kalır. Capri'nin kendi
+    pencereleri ve masaüstü sayılmaz."""
 
     def __init__(self, rect: Tuple[int, int, int, int], api: Optional[object] = None, own_pid: Optional[int] = None,
                  hwnd: Optional[int] = None):
@@ -485,8 +586,8 @@ class WindowAnchor:
         self.hwnd: Optional[int] = None
         hwnd = hwnd or self.api.window_at(left + width // 2, top + height // 2)
         if hwnd and self.api.pid(hwnd) != (own_pid if own_pid is not None else os.getpid()):
-            wl, wt_, _r, _b = self.api.rect(hwnd)
-            self.hwnd, self.offset = hwnd, (left - wl, top - wt_)
+            wl, wt_, wr, wb = self.api.rect(hwnd)
+            self.hwnd, self.offset, self.window = hwnd, (left - wl, top - wt_), (wr - wl, wb - wt_)
 
     def current(self, rect: Tuple[int, int, int, int]) -> Tuple[str, Tuple[int, int, int, int]]:
         """("ok" | "minimized" | "gone" | "free", alanın şimdiki yeri)."""
@@ -497,89 +598,10 @@ class WindowAnchor:
             return "gone", rect
         if self.api.minimized(self.hwnd):
             return "minimized", rect
-        wl, wt_, _r, _b = self.api.rect(self.hwnd)
-        return "ok", (wl + self.offset[0], wt_ + self.offset[1], *self.size)
-
-
-class RegionWatcher:
-    """
-    Ekranın bir bölgesini düzenli aralıkla yakalar; görüntü değişip sabitlenince
-    OCR yapar ve metin değiştiyse `on_text(text, ocr_ms)` çağırır.
-    """
-
-    def __init__(self, rect: Tuple[int, int, int, int], source_lang: str,
-                 on_text: Callable[[str, float], None], on_state: Callable[[str], None] = lambda s: None,
-                 interval: float = 0.35, follow_window: bool = True, anchor: Optional[WindowAnchor] = None,
-                 hwnd: Optional[int] = None):
-        self.rect = rect
-        self.hwnd = hwnd                  # verilirse alan bu pencerenin kendi görüntüsünden kırpılır
-        self.source_lang = source_lang
-        self.on_text = on_text
-        self.on_state = on_state
-        self.interval = max(0.15, interval)
-        self.paused = False
-        self.anchor = anchor or (WindowAnchor(rect, hwnd=hwnd) if follow_window or hwnd else None)
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._loop, daemon=True, name="ocr-watch")
-
-    def start(self) -> None:
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-
-    @property
-    def running(self) -> bool:
-        return self._thread.is_alive() and not self._stop.is_set()
-
-    def _grab(self, left: int, top: int, width: int, height: int) -> Shot:
-        shot = capture_window(self.hwnd, (left, top, width, height)) if self.hwnd else None
-        return shot or capture(left, top, width, height)
-
-    def _loop(self) -> None:
-        last_sig: Optional[bytes] = None
-        pending_sig: Optional[bytes] = None
-        last_text = ""
-        unstable = 0
-        left, top, width, height = self.rect
-        while not self._stop.is_set():
-            if self.paused:
-                time.sleep(0.2)
-                continue
-            try:
-                if self.anchor is not None:          # oyun penceresi taşındıysa alan da onunla kayar
-                    state, moved = self.anchor.current(self.rect)
-                    if state == "minimized":
-                        self._stop.wait(0.5)
-                        continue
-                    if moved != self.rect:
-                        self.rect = moved
-                        left, top, width, height = moved
-                        last_sig, pending_sig, unstable = None, None, 0
-                        self.on_state("moved:%d,%d,%d,%d" % moved)
-                shot = self._grab(left, top, width, height)
-                sig = shot.signature()
-                changed = signature_diff(sig, last_sig) > CHANGE_THRESHOLD
-                if changed:
-                    # Metin yazılırken (daktilo efekti) ekran sabitlenene kadar bekle; hareketli
-                    # arka planda (video, animasyon) sabitlenmezse birkaç kare sonra yine de oku.
-                    stable = pending_sig is not None and signature_diff(sig, pending_sig) <= CHANGE_THRESHOLD
-                    unstable = unstable + 1 if pending_sig is not None else 0
-                    if stable or unstable >= MAX_UNSTABLE_FRAMES:
-                        result = OCR.recognize(shot, self.source_lang)
-                        text = result.text.strip()
-                        last_sig, pending_sig, unstable = sig, None, 0
-                        if text and text != last_text:
-                            last_text = text
-                            self.on_text(text, result.ms)
-                        elif not text:
-                            self.on_state("empty")
-                    else:
-                        pending_sig = sig
-            except Exception as exc:
-                self.on_state(f"error:{exc}")
-                time.sleep(1.0)
-            self._stop.wait(self.interval)
+        wl, wt_, wr, wb = self.api.rect(self.hwnd)
+        fx, fy = (wr - wl) / max(1, self.window[0]), (wb - wt_) / max(1, self.window[1])
+        return "ok", (wl + round(self.offset[0] * fx), wt_ + round(self.offset[1] * fy),
+                      max(8, round(self.size[0] * fx)), max(8, round(self.size[1] * fy)))
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -799,6 +821,23 @@ def prepare_overlay_window(title: str, exclude_from_capture: bool = True, rounde
         except Exception:
             pass
     return True
+
+
+def place_window(window: Any, x: int, y: int, width: int, height: int) -> None:
+    """Yardımcı pencereyi görünürlüğünü değiştirmeden yerleştirir (mantıksal piksel). pywebview'in move / resize'ı gizli
+    pencereyi de gösterir (SWP_SHOWWINDOW): içi çizilmemiş siyah bir kutu ekranda kalırdı."""
+    form = getattr(window, "native", None)
+    if form is None:
+        window.resize(width, height)
+        window.move(x, y)
+        return
+    hwnd = wt.HWND(form.Handle.ToInt32())
+    flags = 0x4 | 0x10                                # SWP_NOZORDER | SWP_NOACTIVATE
+    for _ in range(2):                                # başka ölçekli monitöre geçince ölçek değişir, yeniden hesaplanır
+        scale = _user32.GetDpiForWindow(hwnd) / 96 or 1.0
+        _user32.SetWindowPos(hwnd, None, int(x * scale), int(y * scale), int(width * scale), int(height * scale), flags)
+        if (_user32.GetDpiForWindow(hwnd) / 96 or 1.0) == scale:
+            break
 
 
 def cursor_pos() -> Tuple[int, int]:

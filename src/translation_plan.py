@@ -3,8 +3,10 @@ modele göndermeden hemen önce uyguladığı ortak kurallar.
 
 - Deneme: yalnızca ilk N yeni satır modele gider; kalanlar önbelleğe girmez, sonraki tam çeviride çevrilir.
 - Dosya seçimi: seçilmeyen dosyalardaki satırlar (exclude) bu çalışmada modele gitmez; sonraki çeviride çevrilir.
+- Zaten hedef dilde olan satırlar (kısmen çevrilmiş oyun) modele gitmez, olduğu gibi kalır.
 - Karma motor: kısa arayüz satırları (menü, düğme, eşya adı) hazır yerel modelle çevrilir; diyaloglar seçili motorla.
-- Bağlam: her paketin ilk satırından önce oyunda geçen iki satır, çevrilmeyecek bağlam olarak isteme eklenir.
+- Bağlam: oyunun terimleri, karakterleri ve satır sırası (`brief`); her paketin talimatına yalnızca o pakete düşen
+  kısmı yazılır (bkz. batch_request).
 
 Uygulama çalışma başlarken begin(), bitince end() çağırır. Aynı anda tek çeviri çalıştığı için plan modül düzeyinde
 tutulur (Gemini'nin paralel iş parçacıkları da aynı planı görür).
@@ -17,10 +19,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
 
+from batch_request import BatchContext
+
 LogFn = Callable[[str], None]
 SHORT_MAX_CHARS = 28
 SHORT_MAX_WORDS = 3
-CONTEXT_LINES = 2
 _TAGGED = re.compile(r"[{}\[\]<>\\%]")
 _SENTENCE = re.compile(r"[.!?…]\s*\S")
 
@@ -29,23 +32,37 @@ _SENTENCE = re.compile(r"[.!?…]\s*\S")
 class Plan:
     limit: Optional[int] = None                                   # deneme: kalan yeni satır hakkı
     short_translate: Optional[Callable[[List[str]], Dict[str, str]]] = None
-    context: Dict[str, List[str]] = field(default_factory=dict)
+    brief: BatchContext = field(default_factory=BatchContext)     # terimler, karakterler, konuşanlar, satır sırası
     skipped: int = 0                                              # deneme sınırı ya da dosya seçimi yüzünden bekleyen satır
     sent: int = 0                                                 # modele gönderilen satır
     outputs: set = field(default_factory=set)                     # oyunda duran eski çeviriler (one_line): kaynak sayılmaz
     exclude: set = field(default_factory=set)                     # seçilmeyen dosyalardaki satırlar: bu çalışmada çevrilmez
+    done_already: Optional[Callable[[str], bool]] = None          # satır zaten hedef dilde mi: olduğu gibi kalır, gönderilmez
     short_done: int = 0                                           # karma motorla çevrilen kısa satır
+    half_price: bool = False                                      # satırlar toplu ve yarı fiyatlı istekle gitsin (half_price)
+    accept_rest: Optional[Callable[[int], bool]] = None           # toplu istekte gelmeyen satırlar normal fiyatla istensin mi
+    unwritten: List[str] = field(default_factory=list)            # çevirisi oyuna yazılamayan dosyalar
 
 
 _plan = Plan()
 
 
 def begin(limit: Optional[int] = None, short_translate: Optional[Callable[[List[str]], Dict[str, str]]] = None,
-          exclude: Optional[set] = None, outputs: Optional[Iterable[str]] = None) -> Plan:
+          exclude: Optional[set] = None, outputs: Optional[Iterable[str]] = None,
+          done_already: Optional[Callable[[str], bool]] = None, brief: Optional[BatchContext] = None,
+          half_price: bool = False, accept_rest: Optional[Callable[[int], bool]] = None) -> Plan:
     global _plan
-    _plan = Plan(limit=limit, short_translate=short_translate, exclude=set(exclude or ()),
-                 outputs={one_line(t) for t in outputs or ()})
+    _plan = Plan(limit=limit, short_translate=short_translate, brief=brief or BatchContext(), done_already=done_already,
+                 half_price=half_price, accept_rest=accept_rest,
+                 exclude=set(exclude or ()), outputs={one_line(t) for t in outputs or ()})
     return _plan
+
+
+def not_written(path: Path, error: Exception, log: LogFn = print) -> None:
+    """Bir dosya yazılamadı (oyun açık, salt okunur…): diğer dosyalar yazılmayı sürdürür, sonuç ekranı bunu gösterir."""
+    log(f"Yazılamadı: {Path(path).name} ({error})")
+    if Path(path).name not in _plan.unwritten:
+        _plan.unwritten.append(Path(path).name)
 
 
 def one_line(text: str) -> str:
@@ -70,13 +87,10 @@ def is_short(text: str) -> bool:
         and not _TAGGED.search(t) and not _SENTENCE.search(t)
 
 
-def context_map(order: List[str], k: int = CONTEXT_LINES) -> Dict[str, List[str]]:
-    """{satır: oyunda kendisinden hemen önce gelen k satır} (ilk geçtiği yere göre)."""
-    out: Dict[str, List[str]] = {}
-    for i, src in enumerate(order):
-        if src not in out:
-            out[src] = order[max(0, i - k):i]
-    return out
+def _save(cache: dict, cache_path: Optional[Path]) -> None:
+    if cache_path:
+        from fileio import atomic_write_text
+        atomic_write_text(Path(cache_path), json.dumps(dict(cache), ensure_ascii=False))
 
 
 def prepare(missing: List[str], order: Optional[List[str]], cache: dict, cache_path: Optional[Path] = None,
@@ -84,12 +98,21 @@ def prepare(missing: List[str], order: Optional[List[str]], cache: dict, cache_p
     """Modele gidecek satırları döndürür: karma motor kısa satırları önbelleğe ekler, deneme sınırı kalanı keser.
     order: satırların oyundaki sırası (bağlam için)."""
     plan = _plan
-    plan.context = context_map(order) if order else {}
+    if order and len(order) > len(plan.brief.order):       # motor tam sırayı önceden vermiş olabilir (Ren'Py)
+        plan.brief.set_order(order)
+    plan.brief.known = cache
     if plan.outputs and missing:
         fresh = [s for s in missing if one_line(s) not in plan.outputs]
         if len(fresh) < len(missing):
             log(f"{len(missing) - len(fresh)} satır önceki çalışmada zaten çevrilmiş; yeniden gönderilmedi.")
             missing = fresh
+    if plan.done_already and missing:
+        ready = {s: s for s in missing if plan.done_already(s)}
+        if ready:
+            cache.update(ready)
+            missing = [s for s in missing if s not in ready]
+            log(f"{len(ready)} satır zaten hedef dilde; modele gönderilmedi.")
+            _save(cache, cache_path)
     if plan.exclude and missing:
         kept = [s for s in missing if s not in plan.exclude]
         if len(kept) < len(missing):
@@ -101,7 +124,8 @@ def prepare(missing: List[str], order: Optional[List[str]], cache: dict, cache_p
         got: Dict[str, str] = {}
         if short:
             try:
-                got = {s: t for s, t in (plan.short_translate(short) or {}).items() if isinstance(t, str) and t.strip()}
+                got = {s: t for s, t in (plan.short_translate(short) or {}).items()
+                       if isinstance(t, str) and t.strip() and t != s}             # aynen dönen satırı ana motor görsün
             except Exception as error:   # noqa: BLE001 — yerel model çalışmazsa satırlar ana motora gider
                 log(f"Karma motor: yerel model çalışmadı ({error}); kısa satırlar ana motorla çevrilecek.")
         if got:
@@ -109,9 +133,7 @@ def prepare(missing: List[str], order: Optional[List[str]], cache: dict, cache_p
             plan.short_done += len(got)
             missing = [s for s in missing if s not in got]
             log(f"Karma motor: {len(got)} kısa satır yerel modelle çevrildi.")
-            if cache_path:
-                from fileio import atomic_write_text
-                atomic_write_text(Path(cache_path), json.dumps(dict(cache), ensure_ascii=False))
+            _save(cache, cache_path)
     if plan.limit is not None:
         if len(missing) > plan.limit:
             plan.skipped += len(missing) - plan.limit
@@ -120,14 +142,3 @@ def prepare(missing: List[str], order: Optional[List[str]], cache: dict, cache_p
         plan.limit -= len(missing)
     plan.sent += len(missing)
     return missing
-
-
-def context_note(items: List[str], target_lang: str = "tr") -> str:
-    """Paketin ilk satırından önceki satırlar (çevrilmeyecek bağlam)."""
-    prev = _plan.context.get(items[0]) if items else None
-    if not prev:
-        return ""
-    listed = json.dumps(prev, ensure_ascii=False)
-    if target_lang == "tr":
-        return f"\n\nBu listeden hemen önce oyunda geçen satırlar (yalnızca bağlam; çevirme, yanıta ekleme): {listed}"
-    return f"\n\nLines that come right before this list in the game (context only; do not translate or include them): {listed}"

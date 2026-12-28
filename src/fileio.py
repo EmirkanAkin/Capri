@@ -9,14 +9,50 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import BinaryIO, Callable, Optional, Union
+from typing import BinaryIO, Callable, Iterable, Optional, Union
 
 Writer = Callable[[BinaryIO], None]
 
 
+def safe_rel(name: object) -> Optional[str]:
+    """Kayıttan ya da arşivden okunan göreli yol, "/" ile; klasörden dışarı çıkan ya da mutlak yol için None."""
+    if not isinstance(name, (str, os.PathLike)):
+        return None
+    text = os.fspath(name).replace("\\", "/")
+    parts = [part for part in text.split("/") if part not in ("", ".")]
+    if not parts or text.startswith("/") or ".." in parts or ":" in text or "\0" in text:
+        return None
+    return "/".join(parts)
+
+
+def inside(root: Union[str, Path], name: object) -> Optional[Path]:
+    """root/name; root'un dışına çıkıyorsa None. Oyun klasöründeki kayıtlara ve arşivlerdeki adlara güvenilmez: bir yol
+    ancak buradan geçtikten sonra yazılır ya da silinir."""
+    rel = safe_rel(name)
+    if rel is None:
+        return None
+    base = Path(root).resolve()
+    path = (base / rel).resolve()
+    return path if base in path.parents else None
+
+
 def temp_path(path: Path) -> Path:
     return path.with_name(path.name + ".capri_tmp")
+
+
+def replace_file(source: Union[str, Path], target: Union[str, Path]) -> None:
+    """os.replace; hedef salt okunursa (eski oyunlarda olağan) işaretini kaldırıp yeniden dener. Yedek, işareti de
+    sakladığından orijinale dönünce geri gelir."""
+    try:
+        os.replace(source, target)
+    except PermissionError:
+        if not os.path.isfile(target) or os.stat(target).st_mode & stat.S_IWRITE:
+            raise
+        os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+        os.replace(source, target)
 
 
 def atomic_write(path: Union[str, Path], data: Optional[bytes] = None, writer: Optional[Writer] = None,
@@ -36,7 +72,7 @@ def atomic_write(path: Union[str, Path], data: Optional[bytes] = None, writer: O
             if durable:
                 os.fsync(out.fileno())
         try:
-            os.replace(tmp, path)
+            replace_file(tmp, path)
         except PermissionError:
             if not in_place_fallback or data is None:
                 raise
@@ -52,9 +88,22 @@ def atomic_write(path: Union[str, Path], data: Optional[bytes] = None, writer: O
     return path
 
 
-def atomic_write_text(path: Union[str, Path], text: str, encoding: str = "utf-8", durable: bool = True) -> Path:
-    """Metni olduğu gibi (satır sonları çevrilmeden) yazar."""
+def atomic_write_text(path: Union[str, Path], text: str, encoding: str = "utf-8", durable: bool = True,
+                      newline: str = "") -> Path:
+    """Metni olduğu gibi yazar; newline verilirse bütün satır sonları ona çevrilir."""
+    if newline:
+        text = text.replace("\r\n", "\n").replace("\n", newline)
     return atomic_write(path, text.encode(encoding), durable=durable)
+
+
+def sync_files(paths: Iterable[Union[str, Path]]) -> None:
+    """Yazılmış dosyaları diske işler (fsync). Çok sayıda küçük dosyada bekleme paylaşılsın diye paralel."""
+    def sync(path: Union[str, Path]) -> None:
+        with open(path, "r+b") as handle:
+            os.fsync(handle.fileno())
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for _ in pool.map(sync, paths):
+            pass
 
 
 def copy_durable(source: Union[str, Path], target: Union[str, Path]) -> Path:
@@ -67,4 +116,4 @@ def copy_durable(source: Union[str, Path], target: Union[str, Path]) -> Path:
     return Path(target)
 
 
-__all__ = ["atomic_write", "atomic_write_text", "copy_durable", "temp_path"]
+__all__ = ["atomic_write", "atomic_write_text", "copy_durable", "inside", "replace_file", "safe_rel", "sync_files", "temp_path"]

@@ -20,9 +20,11 @@ import json
 import mmap
 import re
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, List, Optional, Pattern, Set, Tuple
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Pattern, Set, Tuple
 
 import text_discovery as td
+import translation_check
+from engine_common import interjection_only
 
 SKIP_DIRS = {"_capri_backups", "monobleedingedge", "managed", "bepinex", "save", "saves", ".git", "node_modules",
              "locales", "swiftshader", "renpy", "lib", "python-packages", "cache", "engine", "crashreportclient",
@@ -165,8 +167,24 @@ def iter_strings(root: Path, lang: str = "en", skip: Callable[[Path], bool] = la
             continue
 
 
+def written(translations: Dict[str, str], target_lang: str = "tr") -> Callable[[str], bool]:
+    """Bir dizgi Capri'nin oyuna yazdığı bir çeviri (ya da satırlara bölünmüş parçası) mı? Türkçe harf içermeyen
+    çeviriler ("Hey, banyo vakti geldi.") kapsam denetiminde İngilizce sanılmasın diye. Kaynak dilde kalmış çeviriler
+    sayılmaz: onlar bildirilmeye devam eder."""
+    known = {_norm(new) for old, new in translations.items()
+             if isinstance(new, str) and new != old and not translation_check.problem(old, new, target_lang)}
+    known.discard("")
+    joined = "\n".join(sorted(known))
+
+    def ours(value: str) -> bool:
+        text = _norm(value)
+        return not text or text in known or interjection_only(text) or (len(text) >= 6 and text in joined)
+    return ours
+
+
 def gaps(root: Path, extracted: Iterable[str], lang: Optional[str] = None,
-         protect: Optional[Pattern[str]] = None, skip: Callable[[Path], bool] = lambda rel: False):
+         protect: Optional[Pattern[str]] = None, skip: Callable[[Path], bool] = lambda rel: False,
+         ignore: Optional[Callable[[str], bool]] = None):
     """(Capri'nin çeviriye almadığı kaynak dilde benzersiz cümle sayısı, [Leftover]).
     Bir cümle, çeviriye alınan bir metnin kendisi ya da satırlarından biriyse "alınmış" sayılır."""
     lang = lang or td.DEFAULT_LANG
@@ -184,4 +202,4 @@ def gaps(root: Path, extracted: Iterable[str], lang: Optional[str] = None,
             continue
         if td.sentence_score(value, lang, protect) >= td.TEXT:
             missed.append((where, value.strip()))
-    return td.coverage(missed, lang, protect)
+    return td.coverage(missed, lang, protect, ignore=ignore)

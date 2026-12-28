@@ -1,5 +1,6 @@
 """Arayüz dilinin Python mesajlarını da kapsaması ve görev çubuğu ilerlemesi."""
 import ast
+import inspect
 import itertools
 import os
 import re
@@ -9,6 +10,8 @@ from pathlib import Path
 import pytest
 
 import app_modern
+import line_checks
+import project_store
 from i18n_en import EN
 from test_app import make_bridge, run_sync  # noqa: F401
 
@@ -99,7 +102,7 @@ def test_taskbar_without_window_is_silent():
 def test_python_numbers_stay_turkish_and_cached_notes_do_not_depend_on_language(tmp_path, monkeypatch):
     bridge = make_bridge(tmp_path, monkeypatch, ui_language="en")
     bridge._ui_payload()
-    assert app_modern._n(21529) == "21.529", "Python Türkçe yazar; sayıyı arayüz (i18n.js) dile göre biçimler"
+    assert project_store.thousands(21529) == "21.529", "Python Türkçe yazar; sayıyı arayüz (i18n.js) dile göre biçimler"
     import i18n
     assert i18n.translate_text("2.575 satır oyuna yazıldı", EN) == "2,575 lines written to the game"
     assert i18n.translate_text("Sürüm 1.0.5", {"Sürüm {0}": "Version {0}"}) == "Version 1.0.5", "sürüm numarası sayı değildir"
@@ -113,7 +116,7 @@ def test_ocr_windows_receive_the_same_dictionary(tmp_path, monkeypatch):
     assert bridge._tr("Alan izleniyor…") == "Watching the area…"
     for page in ("ocr_pin.html", "ocr_popup.html", "ocr_select.html"):
         html = (SRC.parent / "web" / page).read_text(encoding="utf-8")
-        assert '<script src="i18n.js"></script>' in html and "ui_dictionary" in html, page
+        assert '<script src="i18n.js"></script>' in html and '<script src="ocr_common.js"></script>' in html, page
 
 
 # ── Python'dan ekrana giden her mesajın İngilizce karşılığı olmalı ────────────────────────────────────────────
@@ -189,10 +192,16 @@ def _ui_strings(path):
 def test_every_python_ui_message_has_an_english_translation():
     shapes = {re.sub(r"\s+", " ", re.sub(r"\{\d+\}", "{}", k)).strip() for k in EN}
     missing = []
-    for lineno, text in _ui_strings(SRC / "app_modern.py") + [(0, t) for t in app_modern.WHATS_NEW]:
+    # CapriBridge'in bütün parçaları: yeni bir parça eklenince kendiliğinden denetlenir
+    parts = sorted({Path(inspect.getfile(cls)).name for cls in app_modern.CapriBridge.__mro__[:-1]})
+    assert len(parts) > 10
+    found = [(f"{name}:{line}", text) for name in [*parts, "game_detect.py"]
+             for line, text in _ui_strings(SRC / name)]
+    for where, text in found + [("WHATS_NEW", t) for t in app_modern.WHATS_NEW] \
+            + [("line_checks.KINDS", t) for t in line_checks.KINDS.values()]:
         shape = re.sub(r"\{\d+\}", "{}", text)
         if not _known(shape, shapes):
-            missing.append(f"app_modern.py:{lineno}: {text}")
+            missing.append(f"{where}: {text}")
     assert not missing, "İngilizce sözlükte (i18n_en.py) karşılığı yok:\n" + "\n".join(sorted(set(missing)))
 
 

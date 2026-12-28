@@ -20,13 +20,15 @@ WOLF Pro (oyuna özel anahtar) arşivleri desteklenmez; kullanıcıya anlaşıl�
 from __future__ import annotations
 
 import heapq
-import json
-import shutil
 import struct
 import zlib
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
+
+import archive_unpack
+from fileio import inside
 
 try:
     import numpy as np
@@ -902,11 +904,6 @@ def _target_dir(root: Path, archive: Path) -> Path:
     return archive.parent / archive.stem
 
 
-def _safe_target(base: Path, rel: str) -> Optional[Path]:
-    target = (base / rel).resolve()
-    return target if base.resolve() in target.parents else None
-
-
 def probe(game_root: Path) -> Dict[str, object]:
     """Arşivlerin açılabilirliğini bildirir: {"archives": [...], "supported": bool, "reason": str, "label": str}."""
     archives = find_archives(game_root)
@@ -933,7 +930,7 @@ def extract_data(game_root: Path, dest: Path, wanted=(".dat", ".project", ".mps"
         for entry in arc.entries:
             if not entry.path.lower().endswith(wanted):
                 continue
-            target = _safe_target(base, entry.path)
+            target = inside(base, entry.path)
             if target:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(read_entry(arc, entry))
@@ -949,47 +946,19 @@ def unpack(game_root: Path, log: LogFn = print, progress: Optional[ProgressFn] =
     if not paths:
         raise FileNotFoundError("Oyun klasöründe .wolf arşivi bulunamadı.")
     opened = [open_archive(p) for p in paths]
-    total = sum(len(a.entries) for a in opened)
-    backup = root / BACKUP_DIR
-    backup.mkdir(parents=True, exist_ok=True)
-    extracted: List[str] = []
-    replaced: List[str] = []
-    moved: List[str] = []
-    done = 0
-    try:
-        for arc in opened:
-            base = _target_dir(root, arc.path)
-            for entry in arc.entries:
-                target = _safe_target(base, entry.path)
-                done += 1
-                if not target:
-                    log(f"Atlandı (güvensiz yol): {entry.path}")
-                    continue
-                data = read_entry(arc, entry)
-                rel = target.relative_to(root).as_posix()
-                if target.exists():
-                    if target.read_bytes() == data:
-                        continue
-                    keep = backup / "replaced" / rel
-                    keep.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(target), str(keep))
-                    replaced.append(rel)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(data)
-                extracted.append(rel)
-                if progress and (done % 25 == 0 or done == total):
-                    progress(done, total)
-        for arc in opened:
-            rel = arc.path.relative_to(root).as_posix()
-            dest = backup / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(arc.path), str(dest))
-            moved.append(rel)
-    finally:
-        manifest = {"archives": moved, "labels": [a.label for a in opened], "extracted": extracted,
-                    "replaced": replaced}
-        (root / MANIFEST).write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
-    log(f"WOLF arşivi açıldı ({opened[0].label}): {len(extracted)} dosya çıkarıldı, {len(moved)} arşiv yedeğe taşındı.")
+    items = []
+    for arc in opened:
+        base = _target_dir(root, arc.path)
+        for entry in arc.entries:
+            target = inside(base, entry.path)
+            if target:
+                items.append((target.relative_to(root).as_posix(), entry.size, partial(read_entry, arc, entry)))
+            else:
+                log(f"Atlandı (güvensiz yol): {entry.path}")
+    manifest = archive_unpack.unpack(root, paths, items, backup=BACKUP_DIR, manifest=MANIFEST,
+                                     extra={"labels": [a.label for a in opened]}, log=log, progress=progress)
+    log(f"WOLF arşivi açıldı ({opened[0].label}): {len(manifest['extracted'])} dosya çıkarıldı, "
+        f"{len(paths)} arşiv yedeğe taşındı.")
     return manifest
 
 
@@ -999,34 +968,9 @@ def is_unpacked(game_root: Path) -> bool:
 
 def restore(game_root: Path, log: LogFn = print) -> int:
     """unpack() işlemini geri alır: çıkarılan dosyaları siler, arşivleri ve değişen dosyaları geri koyar."""
-    root = Path(game_root).resolve()
-    manifest_path = root / MANIFEST
-    if not manifest_path.exists():
+    if not is_unpacked(game_root):
         raise FileNotFoundError("Bu oyunda Capri ile açılmış bir WOLF arşivi yok.")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    backup = root / BACKUP_DIR
-    removed = 0
-    for rel in manifest["extracted"]:
-        target = _safe_target(root, rel)
-        if target and target.is_file():
-            target.unlink()
-            removed += 1
-    for rel in manifest["replaced"]:
-        src, target = backup / "replaced" / rel, _safe_target(root, rel)
-        if target and src.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(target))
-    for rel in manifest["archives"]:
-        src, target = backup / rel, _safe_target(root, rel)
-        if target and src.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(target))
-    for folder in sorted({(root / rel).parent for rel in manifest["extracted"]}, key=lambda p: len(p.parts), reverse=True):
-        while folder != root and folder.is_dir() and not any(folder.iterdir()):
-            folder.rmdir()
-            folder = folder.parent
-    manifest_path.unlink()
-    shutil.rmtree(backup, ignore_errors=True)
+    removed = archive_unpack.restore(game_root, backup=BACKUP_DIR, manifest=MANIFEST)
     log(f"WOLF arşivi geri yüklendi ({removed} çıkarılmış dosya silindi).")
     return removed
 

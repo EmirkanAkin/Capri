@@ -6,6 +6,7 @@ Kalite puanları Capri'nin kendi testinden gelir (WMT24++ chrF++ ve oyun etiketi
 import pytest
 
 import app_modern
+import user_errors
 import engine_common
 import local_llm
 import providers
@@ -31,29 +32,36 @@ def test_library_is_ordered_by_weight_then_quality():
         scores = [local_llm.score(m) for m in order if m["tier"] == tier]
         assert scores == sorted(scores, reverse=True), f"{tier}: iyiden kötüye"
     status = local_llm.status(12)
-    assert [m["id"] for m in status["models"]] == [m["id"] for m in order]
+    assert [m["id"] for m in status["models"]] == [m["id"] for m in order if local_llm.offered(m)]
     for tier in local_llm.TIERS:
         ranks = [m["rank"] for m in status["models"] if m["tier"] == tier]
         assert ranks == list(range(1, len(ranks) + 1))
         assert sum(m["best_in_tier"] for m in status["models"] if m["tier"] == tier) == 1
 
 
-@pytest.mark.parametrize("vram, tier", [(12, "heavy"), (16, "heavy"), (8, "medium"), (6, "medium"), (4, "light"),
-                                        (None, "light"), (0, "light")])
-def test_recommendation_fits_the_graphics_card(vram, tier):
+@pytest.mark.parametrize("vram", [24, 16, 12, 8, 6, 4, 2, 1, 0, None])
+def test_recommendation_is_the_best_model_that_fits_the_graphics_card(vram):
     rec = local_llm.BY_ID[local_llm.recommend(vram)["model"]]
-    assert rec["tier"] == tier
-    if vram:
-        assert rec["vram_gb"] <= vram, "önerilen model ekran kartı belleğine sığar"
-    same_tier = [m for m in local_llm.ordered() if m["tier"] == tier and (not vram or m["vram_gb"] <= vram)]
-    assert rec["id"] == same_tier[0]["id"], "sığanların en iyisi"
+    current = [m for m in local_llm.CATALOG if "newer" not in m]
+    pool = [m for m in current if m["vram_gb"] <= (vram or 0)] or [m for m in current if m["tier"] == "light"]
+    assert rec in pool, "önerilen model belleğe sığar; kart yoksa hafif gruptandır"
+    assert local_llm.score(rec) == max(local_llm.score(m) for m in pool), "sığanların en iyisi"
 
 
-def test_hymt_prompt_uses_delimiter_form_for_masked_tags():
+def test_replaced_model_is_listed_only_while_installed(monkeypatch):
+    old = [m for m in local_llm.CATALOG if "newer" in m]
+    assert old and all(local_llm.score(local_llm.BY_ID[m["newer"]]) > local_llm.score(m) for m in old), "yenisi ölçümde daha iyi"
+    for installed in (False, True):
+        monkeypatch.setattr(local_llm, "model_installed", lambda model_id: installed)
+        shown = {m["id"] for m in local_llm.status(12)["models"]}
+        assert all((m["id"] in shown) is installed for m in old), "indirilmişse listede kalır ki silinebilsin"
+
+
+def test_hymt_prompt_is_the_same_plain_one_for_masked_tags():
     plain = engine_common.hymt_prompt("Hello.", "en", "tr")
     assert plain.startswith("Translate the following text into Turkish.") and plain.endswith("\n\nHello.")
     masked = engine_common.hymt_prompt("Hi XPH000X!", "en", "tr")
-    assert "retain the exact same number of delimiters" in masked and masked.endswith("\n\nHi XPH000X!")
+    assert masked == plain.replace("Hello.", "Hi XPH000X!"), "ayraç talimatı küçük modellerde çeviriye karışıyordu (ölçüldü)"
     assert "into Chinese." in engine_common.hymt_prompt("x", "en", "zh-CN")
     assert "Traditional Chinese" in engine_common.hymt_prompt("x", "en", "zh-TW")
     chat = engine_common.chat_translate_prompt("Hello.", "en", "de")
@@ -99,7 +107,7 @@ def test_local_gemma4_can_be_the_quality_editor(tmp_path, monkeypatch):
     assert mid == gemma and content.startswith("Sistem\n\nKullanıcı") and extra["response_format"] == {"type": "json_object"}
     bridge._settings["local_model"] = translator
     monkeypatch.setattr(app_modern.prov, "load_provider_config", lambda: providers.ProviderConfig())
-    with pytest.raises(app_modern.UserError, match="Gemma 4"):
+    with pytest.raises(user_errors.UserError, match="Gemma 4"):
         bridge._quality_provider()
     with pytest.raises(RuntimeError, match="yalnızca çeviri"):
         providers.llm_complete("local", "s", "u", providers.ProviderConfig(), local_model=translator)

@@ -116,7 +116,6 @@ def test_registry_round_trip_and_text_fields(version):
     obj = FakeObj(raw_script(version), version)
     registry = N.Registry(obj, FakeGenerator())
     assert registry.layout == ("v1" if version == 1 else "v2") and registry.exact(), "bayt bayt aynı yazılmalı"
-    assert "to English <en>" in registry.header_comment()
     fields = registry.text_fields()
     assert [(f[1], f[2]) for f in fields] == [(["Text", "value"], "Hello there."),
                                              (["ChoiceSummary", "value"], "Go to the park")]
@@ -149,6 +148,18 @@ def test_broken_registry_is_refused():
 def test_plain_nodes_drop_monobehaviour_header():
     tree = N.plain_nodes(FakeGenerator(), "Elringus.Naninovel.Runtime", "Naninovel.Commands.PrintText")
     assert [c.m_Name for c in tree.m_Children] == ["Text", "AuthorId"]
+
+
+def test_plain_nodes_do_not_outlive_their_game():
+    """Önceki oyunun düğümleri, aynı bellek adresine düşen yeni üreticiye verilmemeli."""
+    import gc
+    N._PLAIN_CACHE.clear()
+    generator = FakeGenerator()
+    first = N.plain_nodes(generator, "Elringus.Naninovel.Runtime", "Naninovel.Commands.PrintText")
+    assert N.plain_nodes(generator, "Elringus.Naninovel.Runtime", "Naninovel.Commands.PrintText") is first
+    del generator
+    gc.collect()
+    assert not len(N._PLAIN_CACHE)
 
 
 DOC = ("; Chinese (T) <zh-TW> to English <en> localization document for `DefaultUI` managed text document\r\n"

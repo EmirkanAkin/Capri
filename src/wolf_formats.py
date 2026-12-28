@@ -36,7 +36,6 @@ DB_STRING_START, DB_UNKNOWN2 = 0x07D0, 0x0001D4C0
 # Dosya yolu gibi görünen değerler (alan türü işaretlenmemiş olsa da) çevrilmez
 _PATHLIKE = re.compile(r"^[\w ./\\()\-\[\]]+\.(png|jpe?g|bmp|gif|ogg|wav|mp3|mid|midi|mps|dat|txt|csv|ttf|otf|ico)"
                        r"(\r?\n.*)?$", re.I | re.S)
-COMMON_MAGIC = b"W\x00\x00OL\x00FC\x00"
 MESSAGE, CHOICES, PICTURE = 101, 102, 150
 CALL, COMPARE = 210, 112
 NOT_TEXT = {0, 103, 106}       # boş satır, yorum, hata ayıklama metni: oyuncu görmez

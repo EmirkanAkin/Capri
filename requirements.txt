@@ -1,7 +1,9 @@
+# -*- coding: utf-8 -*-
 -r requirements-core.txt
-# Yerel modeller (OPUS-MT, NLLB); exe bunları uygulama içinden kurar
+# Yerel modeller (OPUS-MT, NLLB); exe bunları uygulama içinden kurar (gpu_runtime.py, aynı sürümler).
+# torch ekran kartına göre değiştiği için sürümü yazılmaz: https://pytorch.org/get-started/locally
 torch
-transformers<5
-huggingface_hub>=0.26
-sentencepiece
-sacremoses
+transformers==4.57.6
+huggingface_hub==0.36.2
+sentencepiece==0.2.2
+sacremoses==0.2.0

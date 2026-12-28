@@ -11,14 +11,15 @@ import hashlib
 import os
 import json
 import shutil
+import stat
 import time
 import zipfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, List, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from fileio import atomic_write_text, copy_durable
+from fileio import atomic_write_text, copy_durable, inside, replace_file, safe_rel
 
 LogFn = Callable[[str], None]
 FILES_IN_USE = "Oyun dosyaları kullanımda olduğu için geri yüklenmedi; oyuna dokunulmadı. Oyunu kapatıp yeniden dene."
@@ -50,6 +51,34 @@ def quick_hash(path: Path) -> str:
         return h.hexdigest()
     except Exception:
         return ""
+
+
+def read_manifest(backup_dir: Path) -> Dict[str, Any]:
+    """Yedeğin kaydı. Kayıt oyun klasöründe durur ve oyunla birlikte başkasından gelmiş olabilir: oyunun dışını gösteren
+    yollar atılır. Okunamıyorsa OSError / ValueError."""
+    data = json.loads((Path(backup_dir) / "manifest.json").read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("manifest.json bir nesne değil")
+    files = [{**item, "rel_path": rel} for item in data.get("files") or []
+             if isinstance(item, dict) and (rel := safe_rel(item.get("rel_path")))]
+    return {**data, "files": files, "created": [rel for rel in map(safe_rel, data.get("created") or []) if rel]}
+
+
+def _has_manifest(backup: BackupEntry) -> bool:
+    return not backup.is_zip and (backup.path / "manifest.json").is_file()
+
+
+def _rel(path: Path, game_root: Path) -> Optional[str]:
+    """Dosyanın oyun köküne göre yolu; oyunun dışındaysa None. Oyunun bir klasörü başka sürücüye bağlanmış (junction)
+    olabilir: önce yazıldığı gibi, olmazsa gerçek yeriyle bakılır."""
+    for candidate in (Path(path), Path(path).resolve()):
+        try:
+            rel = safe_rel(candidate.relative_to(game_root))
+        except ValueError:
+            continue
+        if rel:
+            return rel
+    return None
 
 
 def create_game_backup(
@@ -98,10 +127,9 @@ def _fill_backup(game_root: Path, engine: str, files_to_backup: List[Path], back
         if path.exists():
             files_to_backup = list(files_to_backup) + [path]      # önceki çalıştırmadan kalmış: yedeklenir
             continue
-        try:
-            new_files.append(str(path.resolve().relative_to(game_root)).replace("\\", "/"))
-        except ValueError:
-            continue
+        rel = _rel(path, game_root)
+        if rel:
+            new_files.append(rel)
     need = sum(p.stat().st_size for p in {Path(f) for f in files_to_backup} if p.is_file())
     if shutil.disk_usage(backup_dir).free < need + SPARE_BYTES:         # GB'larca kopyaladıktan sonra değil, baştan
         raise OSError(errno.ENOSPC, f"Yedek için {need / (1 << 20):,.0f} MB boş yer gerekiyor")
@@ -113,10 +141,7 @@ def _fill_backup(game_root: Path, engine: str, files_to_backup: List[Path], back
         if not file_p.exists() or not file_p.is_file():
             continue
 
-        try:
-            rel_path = file_p.resolve().relative_to(game_root)
-        except ValueError:
-            rel_path = Path(file_p.name)
+        rel_path = _rel(file_p, game_root) or file_p.name
 
         dest = backup_dir / rel_path
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -130,7 +155,7 @@ def _fill_backup(game_root: Path, engine: str, files_to_backup: List[Path], back
         total_bytes += size
         backed_count += 1
         manifest_files.append({
-            "rel_path": str(rel_path).replace("\\", "/"),
+            "rel_path": rel_path,
             "size": size,
             "hash": source_hash,
         })
@@ -168,10 +193,9 @@ def list_game_backups(game_root: Path) -> List[BackupEntry]:
             if (item / UNFINISHED).exists():
                 continue                       # yarım yedek geri yüklenebilir görünmesin
             if item.is_dir():
-                manifest_p = item / "manifest.json"
-                if manifest_p.exists():
+                if (item / "manifest.json").exists():
                     try:
-                        m = json.loads(manifest_p.read_text(encoding="utf-8"))
+                        m = read_manifest(item)
                         backups.append(BackupEntry(
                             path=item,
                             engine=m.get("engine", "bilinmiyor"),
@@ -224,22 +248,19 @@ def add_to_backup(backup: BackupEntry, game_root: Path, files: Iterable[Path], l
     Orijinal yedeğe, o yedek alınırken henüz değiştirilmeyen dosyaları ekler (ör. yeni sürümün çevirdiği eklenti
     dosyaları). Yedekte zaten olan dosyalara dokunulmaz: onlar asıl orijinaldir. Eklenen dosya sayısı döner.
     """
-    if backup.is_zip or not (backup.path / "manifest.json").is_file():
+    if not _has_manifest(backup):
         return 0
     game_root = Path(game_root).resolve()
     manifest_path = backup.path / "manifest.json"
     made = backup.path.stat()
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    known = {f["rel_path"] for f in manifest.get("files", [])}
-    known_created = set(manifest.get("created", []))
+    manifest = read_manifest(backup.path)
+    known = {f["rel_path"] for f in manifest["files"]}
+    known_created = set(manifest["created"])
     added = 0
     for path in files:
         path = Path(path)
-        try:
-            rel = str(path.resolve().relative_to(game_root)).replace("\\", "/")
-        except ValueError:
-            continue
-        if rel in known or rel in known_created or not path.is_file():
+        rel = _rel(path, game_root)
+        if not rel or rel in known or rel in known_created or not path.is_file():
             continue
         dest = backup.path / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -249,7 +270,7 @@ def add_to_backup(backup: BackupEntry, game_root: Path, files: Iterable[Path], l
             dest.unlink(missing_ok=True)
             raise OSError(f"Yedek doğrulanamadı: {rel} kopyası kaynağıyla aynı değil (disk dolu olabilir).")
         size = path.stat().st_size
-        manifest.setdefault("files", []).append({"rel_path": rel, "size": size, "hash": digest})
+        manifest["files"].append({"rel_path": rel, "size": size, "hash": digest})
         manifest["file_count"] = manifest.get("file_count", 0) + 1
         manifest["total_bytes"] = manifest.get("total_bytes", 0) + size
         known.add(rel)
@@ -257,12 +278,9 @@ def add_to_backup(backup: BackupEntry, game_root: Path, files: Iterable[Path], l
         log(f"  [YEDEK] {rel} ({size:,} bayt) → {backup.path.name}")
     for path in created:
         path = Path(path)
-        try:
-            rel = str(path.resolve().relative_to(game_root)).replace("\\", "/")
-        except ValueError:
-            continue
-        if not path.exists() and rel not in known_created and rel not in known:
-            manifest.setdefault("created", []).append(rel)
+        rel = _rel(path, game_root)
+        if rel and not path.exists() and rel not in known_created and rel not in known:
+            manifest["created"].append(rel)
     atomic_write_text(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False))
     os.utime(backup.path, ns=(made.st_atime_ns, made.st_mtime_ns))     # yedek sırası (en eski = orijinal) değişmesin
     return added
@@ -271,11 +289,11 @@ def add_to_backup(backup: BackupEntry, game_root: Path, files: Iterable[Path], l
 def written_state(backup: BackupEntry, game_root: Path) -> str:
     """Yedekteki dosyaların oyundaki şu anki hâlinin (boyut, değişme zamanı) parmak izi. Capri yazdıktan sonra
     kaydedilir: sonradan aynıysa dosyalara başka kimse (ör. mağaza güncellemesi) dokunmamıştır."""
-    if backup.is_zip or not (backup.path / "manifest.json").is_file():
+    if not _has_manifest(backup):
         return ""
-    manifest = json.loads((backup.path / "manifest.json").read_text(encoding="utf-8"))
+    manifest = read_manifest(backup.path)
     digest = hashlib.sha1()
-    for rel in sorted({item["rel_path"] for item in manifest.get("files", [])} | set(manifest.get("created", []))):
+    for rel in sorted({item["rel_path"] for item in manifest["files"]} | set(manifest["created"])):
         if "BepInEx/" in rel or "AutoTranslator" in rel:       # XUnity bunları oyun açıkken kendisi de yazar
             continue
         try:
@@ -289,12 +307,12 @@ def written_state(backup: BackupEntry, game_root: Path) -> str:
 def changed_only_between(backup: BackupEntry, game_root: Path, start: float, end: float) -> bool:
     """Oyunda yedekten farklı olan bütün dosyalar [start, end] arasında mı yazılmış? Yazma yarıda kesildiyse (elektrik,
     çökme) bunlar Capri'nin yarım işidir; sonradan gelen bir oyun güncellemesinin dosyaları daha yenidir."""
-    if backup.is_zip or not (backup.path / "manifest.json").is_file():
+    if not _has_manifest(backup):
         return False
     game_root = Path(game_root).resolve()
-    manifest = json.loads((backup.path / "manifest.json").read_text(encoding="utf-8"))
-    changed = [game_root / rel for rel in manifest.get("created", []) if (game_root / rel).exists()]
-    changed += [game_root / item["rel_path"] for item in manifest.get("files", [])
+    manifest = read_manifest(backup.path)
+    changed = [game_root / rel for rel in manifest["created"] if (game_root / rel).exists()]
+    changed += [game_root / item["rel_path"] for item in manifest["files"]
                 if quick_hash(game_root / item["rel_path"]) != item.get("hash")]
     try:
         return bool(changed) and all(start - 2 <= path.stat().st_mtime <= end for path in changed)
@@ -305,22 +323,22 @@ def changed_only_between(backup: BackupEntry, game_root: Path, start: float, end
 def restore_written(backup: BackupEntry, game_root: Path, start: float, end: float, log: LogFn = print) -> int:
     """Oyun güncellendikten sonra: yalnızca Capri'nin [start, end] arasında yazdığı ve güncellemenin değiştirmediği
     dosyaları orijinaline döndürür, eklediklerini siler. Güncellemenin getirdiği dosyalara dokunulmaz."""
-    if backup.is_zip or not start or not (backup.path / "manifest.json").is_file():
+    if not start or not _has_manifest(backup):
         return 0
     game_root = Path(game_root).resolve()
-    manifest = json.loads((backup.path / "manifest.json").read_text(encoding="utf-8"))
+    manifest = read_manifest(backup.path)
     ours = lambda path: path.is_file() and start - 2 <= path.stat().st_mtime <= end
     count = 0
-    for item in manifest.get("files", []):
+    for item in manifest["files"]:
         target, kept = game_root / item["rel_path"], backup.path / item["rel_path"]
         if ours(target) and quick_hash(target) != item.get("hash") and quick_hash(kept) == item.get("hash"):
             temp = target.with_name(target.name + ".capri_restore")
             copy_durable(kept, temp)
-            os.replace(temp, target)
+            replace_file(temp, target)
             count += 1
-    for rel in manifest.get("created", []):
-        target = (game_root / rel).resolve()
-        if game_root in target.parents and ours(target):
+    for rel in manifest["created"]:
+        target = game_root / rel
+        if ours(target):
             target.unlink()
             count += 1
     if count:
@@ -330,13 +348,13 @@ def restore_written(backup: BackupEntry, game_root: Path, start: float, end: flo
 
 def capri_changed(backup: BackupEntry, game_root: Path) -> bool:
     """Oyun dosyaları bu (orijinal) yedekten farklı mı: Capri daha önce oyuna yazmış demektir."""
-    if backup.is_zip or not (backup.path / "manifest.json").is_file():
+    if not _has_manifest(backup):
         return False
     game_root = Path(game_root).resolve()
-    manifest = json.loads((backup.path / "manifest.json").read_text(encoding="utf-8"))
-    if any((game_root / rel).exists() for rel in manifest.get("created", [])):
+    manifest = read_manifest(backup.path)
+    if any((game_root / rel).exists() for rel in manifest["created"]):
         return True
-    return any(quick_hash(game_root / item["rel_path"]) != item.get("hash") for item in manifest.get("files", []))
+    return any(quick_hash(game_root / item["rel_path"]) != item.get("hash") for item in manifest["files"])
 
 
 def verify_backup(backup: BackupEntry) -> List[str]:
@@ -353,7 +371,7 @@ def verify_backup(backup: BackupEntry) -> List[str]:
     if not manifest_p.exists():
         return []
     try:
-        files = json.loads(manifest_p.read_text(encoding="utf-8")).get("files", [])
+        files = read_manifest(backup.path)["files"]
     except (OSError, ValueError):
         return ["manifest.json okunamadı"]
     problems = []
@@ -370,13 +388,13 @@ def verify_backup(backup: BackupEntry) -> List[str]:
 def _remove_created(backup_dir: Path, game_root: Path, log: LogFn) -> int:
     """Yedek alınırken olmayan, Capri'nin eklediği dosyaları siler (yalnızca oyun klasörünün içindekiler)."""
     try:
-        created = json.loads((backup_dir / "manifest.json").read_text(encoding="utf-8")).get("created") or []
+        created = read_manifest(backup_dir)["created"]
     except (OSError, ValueError):
         return 0
     removed = 0
     for rel in created:
-        target = (game_root / str(rel)).resolve()
-        if game_root not in target.parents or not target.is_file():
+        target = game_root / rel
+        if not target.is_file():
             continue
         target.unlink()
         removed += 1
@@ -389,8 +407,9 @@ def _replaceable(path: Path) -> bool:
     if not path.is_file():
         return True
     try:
-        with open(path, "r+b"):
-            pass
+        if os.stat(path).st_mode & stat.S_IWRITE:      # salt okunur dosya kullanımda sayılmaz (replace_file değiştirir)
+            with open(path, "r+b"):
+                pass
         os.rename(path, path)              # silme / yeniden adlandırma paylaşımı da açık olmalı
         return True
     except OSError:
@@ -432,8 +451,8 @@ def restore_game_backup(
                     if member.is_dir():
                         continue
                     clean_name = member.filename.replace("\\", "/")
-                    dest = (game_root / clean_name).resolve()
-                    if game_root not in dest.parents:
+                    dest = inside(game_root, clean_name)
+                    if not dest:
                         log(f"  [ATLANDI] Güvensiz arşiv yolu: {clean_name}")
                         continue
                     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -449,7 +468,7 @@ def restore_game_backup(
                     target.parent.mkdir(parents=True, exist_ok=True)
                     temp = target.with_name(target.name + ".capri_restore")
                     copy_durable(file_p, temp)          # önce yanına, sonra tek adımda yerine: yarım dosya kalmaz
-                    os.replace(temp, target)
+                    replace_file(temp, target)
                     restored_count += 1
                     log(f"  [GERI YUKLENDI] {rel} ({target.stat().st_size:,} bayt)")
 

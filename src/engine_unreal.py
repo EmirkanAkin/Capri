@@ -7,24 +7,18 @@ Unreal Engine oyunlarında yer alan .locres (Localization Resource),
 """
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Any, Dict, Iterable, List, Optional, Union
 
 from pylocres import LocresFile
 
-import cloud_providers
-from engine_common import (
-    interjection_only,
-    localize_interjection,
-    Glossary,
-    LogFn,
-    ProgressFn,
-    ProgressTracker,
-    TranslationCache,
-)
+import engine_texts
+import packed_text
+import translation_plan
+from fileio import replace_file, temp_path
+from engine_common import LogFn
 
 # Unreal Engine metinlerindeki etiketler ve format belirteçleri
 PROTECTED_UNREAL = re.compile(
@@ -39,57 +33,8 @@ PROTECTED_UNREAL = re.compile(
     re.IGNORECASE,
 )
 
-UNREAL_BUILTIN_GLOSSARY = {
-    "New Game": "Yeni Oyun",
-    "Continue": "Devam Et",
-    "Load Game": "Oyunu Yükle",
-    "Save Game": "Oyunu Kaydet",
-    "Settings": "Ayarlar",
-    "Options": "Seçenekler",
-    "Audio": "Ses",
-    "Video": "Görüntü",
-    "Graphics": "Grafikler",
-    "Display": "Ekran",
-    "Controls": "Kontroller",
-    "Gameplay": "Oynanış",
-    "Accessibility": "Erişilebilirlik",
-    "Language": "Dil",
-    "Subtitles": "Altyazılar",
-    "Master Volume": "Ana Ses",
-    "Music Volume": "Müzik Sesi",
-    "SFX Volume": "Efekt Sesi",
-    "Voice Volume": "Seslendirme",
-    "Fullscreen": "Tam Ekran",
-    "Windowed": "Pencereli",
-    "Borderless": "Çerçevesiz Pencereli",
-    "Resolution": "Çözünürlük",
-    "V-Sync": "Dikey Eşitleme (V-Sync)",
-    "Frame Rate Limit": "Kare Hızı Sınırı",
-    "Motion Blur": "Hareket Bulanıklığı",
-    "Quality": "Kalite",
-    "Low": "Düşük",
-    "Medium": "Orta",
-    "High": "Yüksek",
-    "Epic": "Epik",
-    "Cinematic": "Sinematik",
-    "Ultra": "Ultra",
-    "Apply": "Uygula",
-    "Cancel": "İptal",
-    "Confirm": "Onayla",
-    "Back": "Geri",
-    "Next": "İleri",
-    "Quit": "Çıkış",
-    "Exit Game": "Oyundan Çık",
-    "Exit to Main Menu": "Ana Menüye Çık",
-    "Exit to Desktop": "Masaüstüne Çık",
-    "Restart": "Yeniden Başlat",
-    "Resume": "Devam Et",
-    "Pause": "Duraklat",
-    "Yes": "Evet",
-    "No": "Hayır",
-    "Accept": "Kabul Et",
-    "Decline": "Reddet",
-}
+
+KEY_NAMES = "InputKeys"         # motorun dil dosyasında oyunda görünen tek bölüm: tuş adları
 
 
 @dataclass
@@ -221,10 +166,26 @@ def detect_unreal_game(selected: Union[str, Path]) -> Optional[UnrealGameInfo]:
         content_dir=content_dir,
         paks_dir=paks_dir,
         localization_dirs=loc_dirs,
-        locres_files=sorted(locres_files),
+        locres_files=game_locres(sorted(locres_files)),
         has_iostore=has_iostore,
         pak_files=sorted(pak_files),
     )
+
+
+def is_engine_locres(path: Union[str, Path]) -> bool:
+    """Motorun kendi dil dosyası mı (Engine/Content/…, Engine/Plugins/…). Çoğu editör ve hata metnidir: tek bir oyunda
+    65 bin satır çıkabilir ve hiçbiri oyunda görünmez."""
+    parts = [part.lower() for part in re.split(r"[\\/]", str(path))]
+    return any(a == "engine" and b in ("content", "plugins") for a, b in zip(parts, parts[1:]))
+
+
+def game_locres(paths: Iterable[Union[str, Path]]) -> List[Union[str, Path]]:
+    """Çeviriye girecek dil dosyaları: oyunun kendisininkiler; varsa yanında motorun tuş adlarını taşıyan Engine.locres.
+    Yalnızca motorun dosyaları varsa oyun metni yok demektir (boş liste)."""
+    paths = list(paths)
+    if all(is_engine_locres(path) for path in paths):
+        return []
+    return [path for path in paths if not is_engine_locres(path) or str(path).lower().endswith("engine.locres")]
 
 
 def extract_texts_unreal(
@@ -238,7 +199,7 @@ def extract_texts_unreal(
     items: List[UnrealTextItem] = []
 
     if not info.locres_files:
-        log("Doğrudan klasörde açık .locres dosyası bulunamadı (Metinler .pak/IoStore içinde olabilir).")
+        log("Doğrudan klasörde oyuna ait .locres dosyası bulunamadı (Metinler .pak/IoStore içinde olabilir).")
         return items
 
     log(f"Unreal Engine lokalizasyon dosyaları taranıyor ({len(info.locres_files)} adet)...")
@@ -254,8 +215,11 @@ def extract_texts_unreal(
             locres = LocresFile()
             locres.read(str(locres_path))
 
+            key_names_only = is_engine_locres(locres_path)
             for ns in locres:
                 ns_name = ns.name or ""
+                if key_names_only and ns_name != KEY_NAMES:
+                    continue
                 for entry in ns:
                     text_val = entry.translation or ""
                     # Anlamlı metin kontrolü
@@ -277,103 +241,11 @@ def extract_texts_unreal(
     return items
 
 
-def translate_texts_unreal(
-    unique_sources: List[str],
-    cache_path: Path,
-    target_lang: str = "tr",
-    source_lang: str = "en",
-    glossary: Optional[Glossary] = None,
-    log: LogFn = print,
-    progress: ProgressFn | None = None,
-    tracker: Optional[ProgressTracker] = None,
-    model_kind: str = "gemini",
-    model_dir: Optional[Path] = None,
-    ollama_model: str = "translategemma:4b",
-    ollama_host: str = "http://127.0.0.1:11434",
-    failed_out: Optional[set] = None,
-    extra_instruction: str = "",
-) -> Dict[str, str]:
-    """
-    Unreal Engine metinlerini istenen hedef dile çevirir.
-    """
-    cache: Dict[str, str] = {}
-    if cache_path.exists():
-        try:
-            cache = json.loads(cache_path.read_text(encoding="utf-8"))
-        except Exception:
-            cache = {}
-
-    if target_lang.lower() in ("tr", "turkish", "türkçe"):
-        cache.update(UNREAL_BUILTIN_GLOSSARY)
-
-    if glossary and hasattr(glossary, "entries"):
-        cache.update(glossary.entries)
-
-    for s in unique_sources:
-        if not re.search(r"[A-Za-z]", s):
-            cache[s] = s
-        elif interjection_only(s):      # ünlemler modele gitmez: Türkçede sabit tablo (Hmm → Hımm), yoksa aynen
-            cache[s] = localize_interjection(s, target_lang)
-
-    missing = [s for s in unique_sources if s not in cache]
-    log(f"Toplam benzersiz: {len(unique_sources)} | Önbellekte: {len(unique_sources) - len(missing)} | Çevrilecek: {len(missing)}")
-    import translation_plan
-    missing = translation_plan.prepare(missing, unique_sources, cache, cache_path, log)
-
-    if not missing:
-        log("Tüm metinler önbellekte mevcut, yeni çeviri gerekmiyor.")
-        return cache
-
-    selected_model = model_kind.casefold()
-
-    if selected_model == "gemini":
-        from engine_renpy import translate_with_gemini, load_gemini_api_key
-        api_key = load_gemini_api_key()
-        if not api_key:
-            raise RuntimeError("Gemini API Anahtarı bulunamadı! Lütfen gemini_api_key.txt dosyasına geçerli bir anahtar kaydedin.")
-
-        translate_with_gemini(
-            missing=missing,
-            cache=cache,
-            cache_path=cache_path,
-            api_key=api_key,
-            log=log,
-            progress=progress,
-            target_lang=target_lang,
-            source_lang=source_lang,
-            game_engine="Unreal Engine Game",
-            failed_out=failed_out,
-            extra_instruction=extra_instruction,
-        )
-
-    elif selected_model in cloud_providers.TRANSLATE_IDS:
-        from providers import translate_with_cloud
-        translate_with_cloud(
-            selected_model, missing, cache, cache_path, log=log, progress=progress,
-            target_lang=target_lang, source_lang=source_lang,
-            game_engine="Unreal Engine Game", failed_out=failed_out, extra_instruction=extra_instruction,
-        )
-    elif selected_model in ("ollama", "local"):     # local: Capri'nin dahili llama.cpp modeli
-        from engine_common import make_llm_engine
-        engine = make_llm_engine(selected_model, ollama_model, ollama_host, TranslationCache(cache_path, cache),
-                                 PROTECTED_UNREAL, log, target_lang, source_lang, glossary=glossary)
-        cache.update(engine.translate_batch(missing, progress=progress, tracker=tracker))
-    else:
-        from engine_common import TranslationEngine
-        trans_cache = TranslationCache(cache_path, cache)
-        engine = TranslationEngine(
-            model_dir=model_dir or __import__("paths").APP_DIR / "model",
-            model_kind=selected_model,
-            cache=trans_cache,
-            glossary=glossary,
-            protected_pattern=PROTECTED_UNREAL,
-            log=log,
-            source_lang=source_lang,
-            target_lang=target_lang,
-        )
-        cache.update(engine.translate_batch(missing, progress=progress, tracker=tracker))
-
-    return cache
+def translate_texts_unreal(unique_sources: List[str], cache_path: Path, **kwargs: Any) -> Dict[str, str]:
+    """Metnin içinde saklanan JSON modele paketiyle gitmez (packed_text); geri kalan her şey aynen."""
+    return packed_text.translate(unique_sources, lambda lines: engine_texts.translate_texts(
+        lines, cache_path, pattern=PROTECTED_UNREAL, game_engine="Unreal Engine Game", terms="unreal", **kwargs),
+                                 cache_path, kwargs.get("source_lang") or "en")
 
 
 def write_translations_unreal(
@@ -420,7 +292,6 @@ def write_translations_unreal(
                     if pair in lookup:
                         entry.translation = lookup[pair]
                         changed_in_file += 1
-                        modified_count += 1
 
             if changed_in_file > 0:
                 # Hedef dosya yolu
@@ -431,9 +302,17 @@ def write_translations_unreal(
                     target_dir.mkdir(parents=True, exist_ok=True)
                     out_path = target_dir / locres_path.name
 
-                locres.write(str(out_path))
+                part = temp_path(out_path)
+                try:
+                    locres.write(str(part))
+                    replace_file(part, out_path)
+                finally:
+                    part.unlink(missing_ok=True)
+                modified_count += changed_in_file
                 log(f"Başarıyla kaydedildi: {out_path.name} -> {out_path} ({changed_in_file} satır)")
 
+        except OSError as error:
+            translation_plan.not_written(locres_path, error, log)
         except Exception as e:
             log(f"HATA: {locres_path.name} yazılırken hata oluştu: {e}")
 

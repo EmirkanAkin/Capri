@@ -13,6 +13,9 @@ Dışa aktarılmış bir Godot oyununda metinler iki yerde olur:
 3. **Betiklere gömülü metinler** (GDScript: .gd, .gdc): `label.text = "Kapı kilitli."` gibi arayüze atanan dizeler de
    aynı otomatik çeviriden geçer. Betikler değiştirilmez; doğal dil gibi görünen dizeler (godot_script) tabloya eklenir.
    Birleştirilerek üretilen ("Puan: " + str(x)) ya da doğrudan çizilen metinler bu yolla çevrilemez.
+4. **Oyunun veri dosyaları**: kaynaklar (.tres / .res; Dialogue Manager diyalogları dahil), Dialogic zaman çizelgeleri
+   (.dtl), paketteki JSON (Ink öyküleri dahil), CSV ve XML. Bunları oyun kodu okuduğu için çeviri tablosu yetmez:
+   dosyanın çevrilmiş hâli yamaya konur ve özgününün yerine yüklenir (godot_resources, loose_text).
 
 Oyunun kendi dosyalarına dokunulmaz. Capri oyunun klasörüne üç dosya yazar:
   capri_tr.pck   → değiştirilmiş çeviri tabloları ve arayüz metinleri (messages.json)
@@ -32,10 +35,15 @@ from struct import error as struct_error
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
+import engine_json
 import godot_formats as gf
+import godot_resources as gres
 import godot_script as gscript
+import loose_text
 import text_discovery as td
+import untranslated
 from engine_common import FontChecker
+from fileio import atomic_write_text
 
 LogFn = Callable[[str], None]
 PATCH_NAME = "capri_tr.pck"
@@ -45,17 +53,18 @@ MESSAGES_PATH = "capri_tr/messages.json"
 FALLBACK_PATH = "capri_tr/fallback.ttf"   # Godot 3: oyunun fontunda olmayan harfler için yedek font
 TEXT_PROPS = {"text", "tooltip_text", "placeholder_text", "title", "dialog_text", "hint_tooltip", "ok_button_text",
               "cancel_button_text"}
-# %s %d %.2f, {isim}, BBCode [b] [color=…] [url=…], \n
-PROTECTED_GODOT = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?[sdifxXoc]|%%|\{[A-Za-z0-9_]*\}|\[/?[A-Za-z_][^\[\]\r\n]{0,80}\]|\\n")
+# %s %d %.2f, {isim}, {{oyuncu.ad}} (Dialogue Manager), {Klasör.değişken} (Dialogic), BBCode [b] [color=…] [url=…], \n
+PROTECTED_GODOT = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?[sdifxXoc]|%%|\{\{[^{}\n]*\}\}|\{[^{}\n]{0,60}\}|\[/?[A-Za-z_][^\[\]\r\n]{0,80}\]|\\n")
 GODOT_EXTRA_INSTRUCTION = ("%s, %d, {isim} gibi yer tutucuları ve [b], [color=...] gibi BBCode etiketlerini aynen koru.")
 _KEY_LIKE = re.compile(r"^[A-Z0-9_.\-]{3,}$")
 
 
 @dataclass
 class GodotUnit:
-    kind: str                 # ot (özetli tablo) | msg (anahtarı bilinen tablo) | ui (sahne yazısı)
+    kind: str                 # ot (özetli tablo) | msg (anahtarı bilinen tablo) | ui (sahne yazısı) | res (kaynaktaki
+                              # dize) | loose (JSON / CSV / XML hücresi)
     path: str                 # kaynak dosya (res:// olmadan)
-    ref: Union[int, str]      # ot: bucket öğesi konumu; msg/ui: anahtar
+    ref: Union[int, str]      # ot: bucket öğesi konumu; msg/ui: anahtar; res: dizenin sırası; loose: hücrenin yeri
     original: str
     context: str = "dialogue"
 
@@ -252,6 +261,7 @@ def _extract(info: GodotGameInfo, log: LogFn) -> List[GodotUnit]:
             res = gf.read_resource(info.pck.read(path))
         except (gf.GodotFormatError, OSError) as exc:
             log(f"Çeviri tablosu okunamadı: {path}: {exc}")
+            untranslated.note(untranslated.FORMAT, path)
             continue
         if res.type in ("OptimizedTranslation", "PHashTranslation"):
             if not res.writable:
@@ -274,6 +284,7 @@ def _extract(info: GodotGameInfo, log: LogFn) -> List[GodotUnit]:
             pairs = scene_props(data) if data[:4] == b"RSRC" else text_scene_props(data.decode("utf-8", "replace"))
         except (gf.GodotFormatError, OSError, struct_error) as exc:
             log(f"Sahne okunamadı (atlandı): {path}: {exc}")
+            untranslated.note(untranslated.FORMAT, path)
             continue
         found += [(path, prop, value) for prop, value in pairs]
     accepted = _accepted_props(found)
@@ -292,12 +303,15 @@ def _extract(info: GodotGameInfo, log: LogFn) -> List[GodotUnit]:
         log(f"Godot sahneleri: oyuna özel özelliklerde {extra} metin bulundu")
     scripts = 0
     for path in sorted(info.pck.entries):
+        if path.lower().endswith(".gde"):
+            untranslated.note(untranslated.ENCRYPTED, path)
         if not path.lower().endswith((".gd", ".gdc")) or path.startswith(("addons/", ".godot/")):
             continue
         try:
             texts = gscript.script_strings(info.pck.read(path))
         except (gscript.GodotScriptError, OSError, UnicodeDecodeError) as exc:
             log(f"Betik okunamadı (atlandı): {path}: {exc}")
+            untranslated.note(untranslated.FORMAT, path)
             continue
         for text in texts:
             if text in seen or not gscript.is_display_text(text) or _KEY_LIKE.match(text.strip()) \
@@ -309,7 +323,81 @@ def _extract(info: GodotGameInfo, log: LogFn) -> List[GodotUnit]:
             scripts += 1
     if scripts:
         log(f"Godot betikleri: {scripts} gömülü metin bulundu")
-    return units
+    data = _resource_units(info, log, lambda key: any(known(key) for known in keys_known)) + _loose_units(info, log)
+    if data:
+        log(f"Godot veri dosyaları: {len({u.path for u in data})} dosyada {len(data)} metin bulundu")
+    return units + data
+
+
+def patched_names(root: Path) -> set:
+    """Oyundaki Capri yamasının taşıdığı dosyaların adları (oyunun hata kaydında aranır)."""
+    try:
+        return {PATCH_NAME, SCRIPT_NAME} | {path.rsplit("/", 1)[-1] for path in gf.read_pck(Path(root) / PATCH_NAME).entries}
+    except (OSError, gf.GodotFormatError):
+        return set()
+
+
+def _data_files(info: GodotGameInfo, suffixes: Tuple[str, ...], limit: int) -> List[str]:
+    """Paketteki oyun verisi: eklentilerin ve motorun kendi dosyaları hariç (içe / dışa aktarılmış kaynaklar dahil)."""
+    kept = (".godot/imported/", ".godot/exported/", ".import/")
+    return [path for path, entry in sorted(info.pck.entries.items())
+            if path.lower().endswith(suffixes) and entry.size <= limit
+            and (path.startswith(kept) or not path.startswith(("addons/", "capri_tr/", ".")))]
+
+
+def _open_resource(info: GodotGameInfo, path: str) -> Optional[gres.ResourceTexts]:
+    head = info.pck.read(path, 4096)
+    if head[:4] == b"RSRC" and gf.resource_type(head) != "Resource":
+        return None                                     # ağ, malzeme, animasyon… (dosyanın tamamı okunmaz)
+    return gres.read(path, info.pck.read(path))
+
+
+def _resource_units(info: GodotGameInfo, log: LogFn, is_key: Callable[[str], bool]) -> List[GodotUnit]:
+    """Oyunun kaynaklarındaki ve diyalog dosyalarındaki metinler. Alanlar bütün dosyalarda birlikte değerlendirilir:
+    bir alan (ör. diyalogların "text"i) çoğunlukla cümle taşıyorsa bütün değerleri çevrilir."""
+    found: List[Tuple[str, int, gres.Text]] = []
+    for path in _data_files(info, (".tres", ".res", ".dtl"), gres.MAX_RESOURCE):
+        try:
+            res = _open_resource(info, path)
+        except (gf.GodotFormatError, OSError, struct_error) as exc:
+            log(f"Kaynak okunamadı (atlandı): {path}: {exc}")
+            untranslated.note(untranslated.FORMAT, path)
+            continue
+        found += [(path, index, text) for index, text in enumerate(res.texts if res else ())]
+    stats = td.decide_channels(((t.channel, t.text) for _p, _i, t in found), td.DEFAULT_LANG, PROTECTED_GODOT)
+    out: List[GodotUnit] = []
+    chosen: Dict[str, set] = {}
+    labels: Dict[str, str] = {}
+    for path, index, t in found:
+        if not _has_letters(t.text) or _KEY_LIKE.match(t.text) or is_key(t.text):
+            continue
+        name = t.channel.rsplit("/", 1)[-1]
+        if path.lower().endswith(".dtl") or t.channel in stats and stats[t.channel].accepted \
+                and td.translatable(t.text, td.DEFAULT_LANG, PROTECTED_GODOT) \
+                or td.strong_sentence(t.text, td.DEFAULT_LANG, PROTECTED_GODOT):
+            out.append(GodotUnit("res", path, index, t.text))
+            chosen.setdefault(path, set()).add(t.text)
+        elif engine_json.field_kind(name) == "text" and td.translatable(t.text, td.DEFAULT_LANG, PROTECTED_GODOT):
+            labels.setdefault(t.text, path)              # "Iron Sword": oyun mantığında da geçebilir
+    # Diyalog satırının çeviri anahtarı özgün metnin kendisiyse o da değişir: eklenti metni bu anahtarla arar
+    out += [GodotUnit("res", path, index, t.text) for path, index, t in found
+            if t.channel.endswith(("/translation_key", "/static_id")) and t.text in chosen.get(path, ())
+            and not any(u.path == path and u.ref == index for u in out)]
+    # Kısa adlar kaynakta değil çeviri tablosunda karşılanır: ekrana gelince çevrilir, oyunun karşılaştırmaları bozulmaz
+    return out + [GodotUnit("ui", path, text, text, "ui") for text, path in labels.items()]
+
+
+def _loose_units(info: GodotGameInfo, log: LogFn) -> List[GodotUnit]:
+    """Paketteki JSON / CSV / XML dosyalarının metinleri (dile göre ayrılmışsa yalnızca kaynak dilinki)."""
+    out: List[GodotUnit] = []
+    for path in loose_text.source_files(_data_files(info, loose_text.SUFFIXES, loose_text.MAX_SIZE)):
+        found = loose_text.read(path, info.pck.read(path), protect=PROTECTED_GODOT)
+        if found is None:
+            log(f"Dosyanın biçimi okunamadı (atlandı): {path}")
+            untranslated.note(untranslated.FORMAT, path)
+            continue
+        out += [GodotUnit("loose", path, cell.key, cell.text) for cell in found.cells]
+    return out
 
 
 def _accepted_props(found: List[Tuple[str, str, str]]) -> set:
@@ -330,11 +418,6 @@ def _picked(pairs: List[Tuple[str, str]]) -> List[str]:
 def scene_texts(data: bytes) -> List[str]:
     """Paketlenmiş sahnedeki (PackedScene) düğümlerin bilinen arayüz yazıları (TEXT_PROPS)."""
     return _picked(scene_props(data))
-
-
-def text_scene_texts(text: str) -> List[str]:
-    """Metin sahnedeki (.tscn) düğümlerin bilinen arayüz yazıları (TEXT_PROPS)."""
-    return _picked(text_scene_props(text))
 
 
 def scene_props(data: bytes) -> List[Tuple[str, str]]:
@@ -568,6 +651,29 @@ def write_translations(info: GodotGameInfo, translations: Dict[str, str], log: L
         return _write(info, translations, log, units, font_chars, fallback_font)
 
 
+def _translated_file(info: GodotGameInfo, path: str, items: List[GodotUnit], translations: Dict[str, str],
+                     log: LogFn) -> Tuple[bytes, int]:
+    """Oyunun bir veri dosyasının çevrilmiş hâli ve değişen metin sayısı. Yeni dosya yeniden okunur; metin sayısı ya da
+    yazılan değerler tutmazsa dosya yamaya konmaz."""
+    data = info.pck.read(path)
+    try:
+        if any(u.kind == "loose" for u in items):
+            return loose_text.read(path, data, protect=PROTECTED_GODOT).write(translations)
+        res = gres.read(path, data)
+        new = {int(u.ref): translations[u.original] for u in items if u.kind == "res"
+               and translations.get(u.original) and translations[u.original] != u.original}
+        if not new:
+            return data, 0
+        out = res.write(new)
+        again = gres.read(path, out).texts
+        if len(again) != len(res.texts) or any(a.text != b.text for i, (a, b) in enumerate(zip(again, res.texts)) if i not in new):
+            raise ValueError("yazılan dosya doğrulanamadı")
+        return out, len(new)
+    except (ValueError, struct_error) as error:         # GodotFormatError da bir ValueError'dır
+        log(f"Yazılmadı: {path} ({error})")
+        return data, 0
+
+
 def fonts_missing(info: GodotGameInfo, chars: str) -> List[str]:
     """Paketteki fontların (.ttf / .otf) en az birinde olmayan harfler."""
     missing: set = set()
@@ -597,6 +703,16 @@ def _write(info: GodotGameInfo, translations: Dict[str, str], log: LogFn, units:
                 files[path] = gf.write_optimized(res, table.rebuilt(repl))
                 replaced.append(path)
                 written += len(repl)
+        elif kinds & {"res", "loose"}:
+            data, changed = _translated_file(info, path, items, translations, log)
+            if changed:
+                files[path] = data
+                written += changed
+            for u in items:                             # aynı kaynaktaki kısa adlar çeviri tablosuna
+                target = translations.get(u.original) if u.kind == "ui" else None
+                if target and target != u.original:
+                    messages[str(u.ref)] = target
+                    written += 1
         elif "msg" in kinds:
             # Düz tablo: yerine bütün girdileriyle yenisi konur (çevrilmeyenler ve harfsizler özgün metniyle)
             full = _messages_of(info, path)
@@ -628,11 +744,10 @@ def _write(info: GodotGameInfo, translations: Dict[str, str], log: LogFn, units:
     gf.write_pck(info.root / PATCH_NAME, files, info.pck.engine, version=1 if info.major == 3 else 2)
     script = (SCRIPT_3 if info.major == 3 else SCRIPT_4).replace("__REPLACED__", _gd_list(replaced)) \
         .replace("__REMOVED__", _gd_list(removed)).replace("__LOCALE__", info.source_locale.replace('"', "")).replace("__FALLBACK__", fallback)
-    (info.root / SCRIPT_NAME).write_text(script, encoding="utf-8", newline="\n")
+    atomic_write_text(info.root / SCRIPT_NAME, script)
     override = info.root / "override.cfg"
     current = override.read_text(encoding="utf-8", errors="replace") if override.is_file() else ""
-    override.write_text(merge_override(current, (info.root / SCRIPT_NAME).resolve().as_posix()), encoding="utf-8",
-                        newline="\n")
+    atomic_write_text(override, merge_override(current, (info.root / SCRIPT_NAME).resolve().as_posix()))
     check = gf.read_pck(info.root / PATCH_NAME)
     for name, data in files.items():
         if check.read(name) != data:

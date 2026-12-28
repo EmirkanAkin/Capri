@@ -12,6 +12,8 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 import app_modern
+import engine_catalog
+import user_errors
 import cloud_providers as cp
 import providers
 from test_app import make_bridge, make_rpgmaker_game, run_sync
@@ -47,7 +49,7 @@ class _Fake(BaseHTTPRequestHandler):
             if _Fake.reject_json_mode and "response_format" in body:
                 return self._send(400, {"error": "response_format not supported"})
             user = body["messages"][1]["content"]
-            items = json.loads(user.split("\n", 1)[1] if user.startswith("Çevrilecek") else user)
+            items = json.loads(user.split("\n", 1)[1]).values() if user.startswith("Çevrilecek") else json.loads(user)
             content = json.dumps({"translations": [f"TR {x}" for x in items]})
             if "response_format" not in body:
                 content = "```json\n" + content + "\n```"
@@ -87,10 +89,10 @@ def cfg_with(**extra):
 
 
 def test_registry_is_wired_everywhere():
-    assert set(cp.ALL) <= set(app_modern.MODEL_LABELS) and set(cp.ALL) <= set(app_modern.CLOUD_MODELS)
-    assert set(cp.CHAT_PROVIDERS) <= set(providers.LLM_PROVIDERS) and set(cp.CHAT_PROVIDERS) <= set(app_modern.SPEAKER_MODELS)
+    assert set(cp.ALL) <= set(app_modern.MODEL_LABELS) and set(cp.ALL) <= set(engine_catalog.CLOUD_MODELS)
+    assert set(cp.CHAT_PROVIDERS) <= set(providers.LLM_PROVIDERS)
     assert not set(cp.MT_PROVIDERS) & set(providers.LLM_PROVIDERS), "makine çevirisi kalite editörü olamaz"
-    assert all(pid in providers.CLOUD_TRANSLATE_IDS for pid in cp.ALL)
+    assert all(pid in cp.TRANSLATE_IDS for pid in cp.ALL)
 
 
 def test_model_picker_skips_non_chat_models():
@@ -111,7 +113,8 @@ def test_game_translation_through_an_openai_compatible_provider(tmp_path, monkey
         ["TR Welcome to our village, traveler.", "The king is waiting for you."], "mesaj tek birim olarak çevrilir"
     post = next(r for r in _Fake.requests if r[0] == "POST")
     assert post[1] == "/deepseek/v1/chat/completions" and post[2]["Authorization"] == "Bearer good-key"
-    assert post[3]["model"] == "deepseek-chat" and post[3]["response_format"] == {"type": "json_object"}
+    assert post[3]["model"] == "deepseek-flash" and post[3]["response_format"] == {"type": "json_object"}
+    assert post[3]["thinking"] == {"type": "disabled"}, "düşünme çeviriyi yavaşlatır ve ücretlidir"
 
 
 def test_auto_model_and_json_mode_fallback(fake):
@@ -141,7 +144,7 @@ def test_machine_translation_keeps_tags_and_lines(fake, pid, extra):
         assert post[2]["Ocp-Apim-Subscription-Region"] == "westeurope" and post[2]["Ocp-Apim-Subscription-Key"] == "a"
         assert parse_qs(urlparse(post[1]).query)["textType"] == ["html"]
     else:
-        assert parse_qs(urlparse(post[1]).query)["key"] == ["g"] and post[3]["format"] == "html"
+        assert post[2]["x-goog-api-key"] == "g" and "key" not in parse_qs(urlparse(post[1]).query) and post[3]["format"] == "html"
 
 
 def test_config_keys_go_to_the_secure_store(tmp_path, monkeypatch):
@@ -173,7 +176,7 @@ def test_bridge_save_test_and_state(tmp_path, monkeypatch, fake):
     assert result["ok"] and "speedy-mini" in result["msg"] and "big-model-pro" in result["models"]
     assert not bridge.test_provider("groq", "wrong-key")["ok"]
     state = bridge.get_state()
-    assert state["providers"]["groq_key"] == "good-key"
+    assert state["providers"]["groq_key"] and "good-key" not in str(state["providers"]), "anahtar arayüze maskeli gider"
     ids = [p["id"] for p in state["provider_catalog"]]
     assert ids == list(cp.ALL) and next(p for p in state["provider_catalog"] if p["id"] == "custom")["test"] == "custom_base_url"
 
@@ -195,10 +198,10 @@ def test_text_translator_and_quality_editor_use_new_providers(tmp_path, monkeypa
 def test_missing_key_is_reported_before_translation(tmp_path, monkeypatch):
     bridge = make_bridge(tmp_path, monkeypatch, model="openrouter")
     monkeypatch.setattr(app_modern.prov, "load_provider_config", lambda: providers.ProviderConfig())
-    with pytest.raises(app_modern.UserError, match="OpenRouter"):
+    with pytest.raises(user_errors.UserError, match="OpenRouter"):
         bridge._check_model_ready("rpgmaker")
     bridge._settings["model"] = "custom"
-    with pytest.raises(app_modern.UserError, match="sunucu adresi"):
+    with pytest.raises(user_errors.UserError, match="sunucu adresi"):
         bridge._check_model_ready("rpgmaker")
 
 

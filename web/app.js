@@ -38,9 +38,9 @@ const PROVIDERS = [
   { id: "gemini", short: "G", group: "cloud", title: "Google Gemini", tag: "Bulut · en hızlı", desc: "Hızlı ve doğal çeviri. Birden fazla anahtar paralel kullanılır; kotası dolan modelden sonrakine geçilir.",
     fields: [["gemini_keys", "API anahtarları (her satıra bir tane)", "textarea", "full"], ["gemini_model", "Model", "gemini-select", "full"]], test: "gemini_keys" },
   { id: "openai", short: "AI", group: "cloud", title: "OpenAI", tag: "Bulut · GPT", desc: "GPT modelleriyle bağlamsal, akıcı çeviri.",
-    fields: [["openai_key", "API anahtarı", "password", ""], ["openai_model", "Model", "text", ""]], test: "openai_key" },
+    fields: [["openai_key", "API anahtarı", "password", ""], ["openai_model", "Model", "model", ""]], test: "openai_key" },
   { id: "anthropic", short: "C", group: "cloud", title: "Anthropic Claude", tag: "Bulut · edebi ton", desc: "Diyalog akıcılığı ve karakter tonunu korumada güçlü.",
-    fields: [["anthropic_key", "API anahtarı", "password", ""], ["anthropic_model", "Model", "text", ""]], test: "anthropic_key" },
+    fields: [["anthropic_key", "API anahtarı", "password", ""], ["anthropic_model", "Model", "model", ""]], test: "anthropic_key" },
   { id: "deepl", short: "D", group: "cloud", title: "DeepL", tag: "Bulut · makine çevirisi", desc: "Dilbilgisine sadık çeviri (Free anahtarlar “:fx” ile biter).",
     fields: [["deepl_key", "API anahtarı", "password", "full"]], test: "deepl_key" },
   { id: "local", short: "L", group: "local", title: "Yerel model", tag: "Capri'nin içinde · internetsiz", desc: "Capri'nin içinde çalışan çeviri modelleri. Ek program, internet ya da kota gerekmez.", fields: [], test: "local" },
@@ -61,7 +61,7 @@ const S = {
   busy: false, busyLabel: "", progress: null, status: null, analysis: null, lastLog: "",
   filter: "all", search: "",
   log: [], notifs: [], unread: 0, drawerTab: "notifs",
-  provSel: null, editor: null, glossary: { kind: "general", rows: [], filter: "" },
+  provSel: null, editor: null, drafts: {}, glossary: { kind: "general", rows: [], filter: "" },
 };
 
 /* ── Köprü ─────────────────────────────────────────────────────────── */
@@ -79,6 +79,12 @@ const HANDLERS = {
   log: (lines) => appendLog(lines),
   status: (d) => { S.status = d; later(renderHero); },
   toast: (d) => toast({ title: d.text, tone: d.tone }),
+  proposals: async (d) => {
+    const active = activeProject();
+    if (!active || keyOf(active.path) !== keyOf(d.path)) return;
+    S.glossary.kind = "project";
+    if ($("#page-glossary").classList.contains("active")) renderProposals(((await call("project_glossary_load")) || {}).proposals || {});
+  },
   notify: (n) => addNotif(n),
   progress: (d) => { S.progress = d; S.progressAt = Date.now(); renderProgress(); later(renderEngineCard); },
   notice: (d) => { S.notice = { text: d.text, at: Date.now() }; renderProgress(); },
@@ -119,6 +125,7 @@ const HANDLERS = {
   done: () => {},
   gpu_opt: (g) => { S.gpuOpt = g; S.gpuBusy = false; renderGpu(); renderEngineCard(); },
   ocr: (o) => { S.ocr = o; renderOcr(); renderEngineCard(); },
+  settings: (patch) => { Object.assign(S.settings, patch); renderOcr(); },
   ocr_history: (item) => { S.ocrHistory = [item, ...(S.ocrHistory || [])].slice(0, 50); renderOcrHistory(); },
 };
 window.OT = { receive(events) { for (const { e, d } of events) if (HANDLERS[e]) HANDLERS[e](d); } };
@@ -133,6 +140,8 @@ async function boot(api) {
     models: st.models, gpu: st.gpu, busy: st.busy, gpuOpt: st.gpu_opt, ocr: st.ocr, scan: st.scan });
   // Ek bulut sağlayıcıları (DeepSeek, Mistral, Grok, Groq, OpenRouter… Google Çeviri, Microsoft Translator) arka uçtan gelir
   for (const p of st.provider_catalog || []) if (!PROVIDERS.some((x) => x.id === p.id)) PROVIDERS.splice(PROVIDERS.findIndex((x) => x.group === "local"), 0, p);
+  for (const p of PROVIDERS) p.default_model = p.default_model || (st.default_models || {})[p.id];
+  S.modelNotes = st.model_notes || {};
   S.provSel = S.settings.model;
   S.ui = st.ui || { language: "tr", languages: [], dict: {} };
   I18N.set(S.ui.language, S.ui.dict);
@@ -189,9 +198,10 @@ function showPage(id) {
   if (id === "backups") loadBackups();
   if (id === "models" || id === "providers") call("model_status").then((m) => { if (m) { S.models = m; renderModels(); renderProviders(); renderEngineCard(); } });
   if (id === "translator") setTimeout(() => $("#txInput").focus(), 50);
+  if (id === "ocr") call("ocr_prepare");
   if (id === "ocr") call("ocr_status").then((o) => { if (o) { S.ocr = o; renderOcr(); } });
   if (id === "ocr") call("ocr_history").then((h) => { S.ocrHistory = h || []; renderOcrHistory(); });
-  if (id === "ocr") loadOcrWindows();
+  if (id === "ocr") { loadOcrWindows(); loadOcrProfiles(); }
   if (id === "editor") loadEditor(true);
   if (id === "library") call("queue_state").then((q) => { if (q) { setQueue(q); renderQueue(); syncQueueButtons(); } });
   if (id === "glossary") loadGlossary();
@@ -317,6 +327,22 @@ function heroActive(p) {
       actions: `<button class="cta is-done" disabled>${icon("check")}Çeviri tamamlandı</button>
         ${play}<button class="ghost" data-action="translate">${icon("undo")}Baştan çevir</button>${editor}${folder}${bepinex}${restore}` };
   }
+  const job = p.half_price || {};
+  if (job.cache) {
+    const sent = `${job.engine} hesabına ${fmt(job.lines)} satır yarı fiyatına gönderildi (${relTime(job.at)}).`;
+    return { tag: job.ready ? "Yarı fiyatlı çeviri hazır" : "Yanıt bekleniyor", tone: job.ready ? "ok" : "run",
+      desc: job.ready ? `${sent} Yanıt geldi; sonucu alınca oyuna yazılır.` : `${sent} Yanıt çoğunlukla bir saat içinde, en geç 24 saatte gelir; Capri'yi kapatabilirsin.`,
+      actions: `<button class="cta" data-action="translate">${icon(job.ready ? "download" : "scan")}${job.ready ? "Sonucu al" : "Geldi mi, bak"}</button>
+        <button class="ghost" data-action="half-cancel">${icon("x")}İsteği iptal et</button>${editor}` };
+  }
+  if (p.status === "paused" && (p.unwritten || []).length) {
+    const names = p.unwritten;
+    const more = names.length > 3 ? ` ve ${fmt(names.length - 3)} dosya daha` : "";
+    return { tag: `${fmt(names.length)} dosya yazılamadı`, tone: "warn",
+      desc: `${names.slice(0, 3).join(", ")}${more}. Oyun açıksa kapat ve yeniden dene; çeviriler hazır, yeniden ödenmez.`,
+      actions: `<button class="cta" data-action="translate">${icon("undo")}Yeniden dene</button>${editor}${folder}
+        <button class="ghost" data-action="show-log">${icon("terminal")}Teknik günlük</button>${restore}` };
+  }
   if (p.status === "paused") {
     const pct = p.paused_total ? Math.round((p.paused_done / p.paused_total) * 100) : 0;
     return { tag: "Durduruldu", tone: "warn",
@@ -440,7 +466,7 @@ function renderSelects() {
   $("#sourceSelect").innerHTML = st.source_languages.map((l) => `<option value="${esc(l.code)}">${esc(l.label)}</option>`).join("");
   $("#targetSelect").innerHTML = st.target_languages.map((l) => `<option value="${esc(l.code)}">${esc(l.label)}</option>`).join("");
   const group = (label, ids) => `<optgroup label="${label}">${ids.map((m) => `<option value="${m}">${esc(st.model_labels[m])}</option>`).join("")}</optgroup>`;
-  $("#modelSelect").innerHTML = group("Bulut", ["gemini", "openai", "anthropic", "deepl"]) + group("Yerel", ["local", "ollama", "opus", "nllb"]);
+  $("#modelSelect").innerHTML = group("Bulut", PROVIDERS.filter((p) => p.group === "cloud").map((p) => p.id)) + group("Yerel", ["local", "ollama", "opus", "nllb"]);
   syncSettingsUi();
 }
 
@@ -514,17 +540,24 @@ function renderAnalysis() {
       : tile("zap", "Tahmini süre", est.pending ? esc(est.text || "—") : "Birkaç saniye",
         !est.pending ? "Tüm satırlar önbellekte"
           : `${esc(est.model || "")}${est.workers > 1 ? ` · ${est.workers} anahtar` : ""}<br>${est.basis === "learned" ? "Önceki çevirilerindeki hızına göre" : "Ortalama hıza göre; çeviri başlayınca netleşir"}`
-            + (est.cost ? `<br>Maliyet: ${esc(est.cost.text)} (fiyatlar değişebilir)` : ""));
+            + (est.cost ? `<br>Maliyet: ${esc(est.cost.text)} (fiyatlar değişebilir)` : "")
+            + (est.cost && est.cost.half_usd != null && est.pending > TRIAL_LINES && !(active.half_price || {}).cache
+              ? `<button class="btn sm" data-action="translate-half" ${S.busy ? "disabled" : ""} title="Satırlar tek seferde gönderilir; yanıt en geç 24 saatte gelir">Yarı fiyatına çevir…</button>` : ""));
   } else {
     tiles += tile("lines", "Çevrilecek metin", "Bulunamadı", "Dosyalarda okunabilir metin yok", "warn");
   }
-  if (a.font) tiles += tile("type", "Türkçe harfler", esc(a.font.text), a.font.ok ? "Oyunun fontu destekliyor" : "Oyun içinde kontrol et", a.font.ok ? "" : "warn");
+  if (a.font) tiles += tile("type", "Hedef dilin harfleri", esc(a.font.text), a.font.ok ? "Oyunun fontu destekliyor" : "Oyun içinde kontrol et", a.font.ok ? "" : "warn");
   const advice = (a.advice || []).map((x) => `<div class="an-advice ${esc(x.tone)}">${icon(x.tone === "warn" ? "alert" : "sparkle")}<span>${esc(x.text)}</span>${
     x.action ? `<button class="btn sm" data-action="${esc(x.action)}" ${S.busy ? "disabled" : ""}>${esc(x.action_label || "")}</button>` : ""}</div>`).join("");
+  // Capri'nin çeviremediği içerik: dosya adları satıra basınca açılır
+  const left = (a.untranslated || []).map((row) => `<details class="an-left"><summary><b>${esc(row.title)}</b><span>${esc(row.text)}</span></summary>
+    <ul class="selectable">${row.files.map((f) => `<li>${esc(f)}</li>`).join("")}${row.count > row.files.length ? `<li>${`…ve ${fmt(row.count - row.files.length)} tane daha`}</li>` : ""}</ul></details>`).join("");
+  const leftBox = left ? `<div class="an-list"><div class="an-list-title">Çevrilemeyenler</div>${left}
+    <div class="an-advice"><span>Bunlar oyunda özgün dilinde kalır. Ekran çevirisi, oynarken ekrandaki yazıyı çevirir.</span><button class="btn sm" data-page="ocr">Ekran çevirisi</button></div></div>` : "";
   const tech = (a.notes || []).length ? `<details class="an-tech"><summary>Teknik ayrıntılar</summary>
     <ul class="notes">${a.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>` : "";
   const fontBox = a.font_file ? `<div class="an-font" id="fontPreview"><span class="spinner"></span></div>` : "";
-  setHtml(box, `<div class="an-grid">${tiles}</div>${fontBox}${advice ? `<div class="an-list"><div class="an-list-title">Çeviriden önce bil</div>${advice}</div>` : ""}${tech}`);
+  setHtml(box, `<div class="an-grid">${tiles}</div>${fontBox}${advice ? `<div class="an-list"><div class="an-list-title">Çeviriden önce bil</div>${advice}</div>` : ""}${leftBox}${tech}`);
   if (a.font_file) renderFontPreview(a.font_file);
 }
 
@@ -565,7 +598,7 @@ function filtersHtml() {
 function cardHtml(p) {
   const art = p.poster ? `<div class="card-art" style="background-image:url('${p.poster}')"></div>`
     : `<div class="card-art art-fallback">${artFallback(p, false)}</div>`;
-  const [label, tone] = STATUS[p.status] || ["Yeni proje", ""];
+  const [label, tone] = (p.unwritten || []).length && p.status === "paused" ? ["Eksik yazıldı", "warn"] : STATUS[p.status] || ["Yeni proje", ""];
   const meta = [p.engine_label, p.unique ? `${fmt(p.unique)} satır` : ""].filter(Boolean).join(" · ");
   const pct = p.status === "paused" && p.paused_total ? Math.round((p.paused_done / p.paused_total) * 100) : null;
   const queued = inQueue(p.path);
@@ -610,19 +643,20 @@ async function selectProject(p) {
 }
 /* Disk yavaşsa tıklanan kart hemen tepki verir; hızlıysa hiç titremez. */
 const openProject = async (path) => {
+  if (!(await leaveEdits())) return;
   const timer = setTimeout(() => $$(`.card[data-path="${CSS.escape(path)}"]`).forEach((c) => c.classList.add("is-loading")), 150);
   const project = await call("open_project", path);
   clearTimeout(timer);
   $$(".card.is-loading").forEach((c) => c.classList.remove("is-loading"));
   await selectProject(project);
 };
-const pickFolder = async () => selectProject(await call("pick_folder"));
+const pickFolder = async () => { if (await leaveEdits()) selectProject(await call("pick_folder")); };
 /* Düğme anında tepki verir; arka plandan gelen olaylar durumu doğrular. */
 const TRIAL_LINES = 300;
-async function startTranslate(trial = 0, only = null) {
+async function startTranslate(trial = 0, only = null, half = false) {
   Object.assign(S, { busy: true, busyLabel: "Çeviri", taskStart: Date.now(), taskError: null, stage: null, progress: null });
   renderHero(); renderEngineCard();
-  if ((await call("translate", trial, only)) !== true) { S.busy = false; S.busyLabel = ""; renderHero(); renderEngineCard(); }
+  if ((await call("translate", trial, only, half)) !== true) { S.busy = false; S.busyLabel = ""; renderHero(); renderEngineCard(); }
 }
 
 /* Dosya seçerek çeviri: oyunun betik / harita / sahne dosyaları listelenir, yalnızca seçilenlerin satırları çevrilir */
@@ -666,8 +700,9 @@ async function openScriptPicker() {
 const AREA_MIN = 0.02;
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
 const AREA_NOTE = { found: "Altyazı bulundu. Kutuyu sürükleyerek ya da köşelerinden çekerek düzeltebilirsin.",
-  saved: "Bu pencerede en son izlediğin alan. Oyun değiştiyse “Yeniden bul”a bas.",
+  saved: "Bu oyunda en son kullandığın alanlar. Yerleri değiştiyse “Yeniden bul”a bas.",
   none: "Altyazı bulunamadı. Kutuyu konuşmaların çıktığı yere sen taşı." };
+const AREA_LIMIT = { read: 4, skip: 6 };
 function moveArea([x, y, w, h], dx, dy, grip) {
   if (!grip) return [clamp(x + dx, 0, 1 - w), clamp(y + dy, 0, 1 - h), w, h];
   let [x1, y1] = [x + w, y + h];
@@ -680,68 +715,128 @@ function moveArea([x, y, w, h], dx, dy, grip) {
 function openAreaPicker(first) {
   const wrap = document.createElement("div");
   wrap.className = "modal-wrap";
-  wrap.innerHTML = `<div class="modal area-modal" role="dialog" aria-modal="true"><h3>İzlenecek alan</h3>
+  wrap.innerHTML = `<div class="modal area-modal" role="dialog" aria-modal="true"><h3>İzlenecek alanlar</h3>
     <p class="area-note"></p>
-    <div class="area-stage"><img alt="" draggable="false"><div class="area-box" tabindex="0" role="group" aria-label="İzlenecek alan">
-      ${["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((g) => `<i data-grip="${g}"></i>`).join("")}</div></div>
-    <div class="area-read"><span>Bu alanda okunan</span><b data-no-i18n></b></div>
-    <p class="area-keys">Ok tuşları kutuyu taşır, Shift + ok tuşları boyutunu değiştirir.</p>
+    <div class="area-stage"><img alt="" draggable="false">
+      <svg class="area-dim" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true"><mask id="areaHoles"><rect width="1" height="1" fill="#fff"/><g></g></mask><rect width="1" height="1" mask="url(#areaHoles)"/></svg></div>
+    <div class="row-actions area-tools"><button class="btn sm" data-area="add-read">${icon("plus")}Alan ekle</button>
+      <button class="btn sm" data-area="add-skip">${icon("plus")}Yok sayılacak yer ekle</button>
+      <span class="grow"></span><button class="btn sm" data-area="remove">${icon("trash")}Seçili kutuyu sil</button></div>
+    <div class="area-read"><span></span><b data-no-i18n></b></div>
+    <p class="area-keys">Ok tuşları kutuyu taşır, Shift + ok tuşları boyutunu değiştirir. Yok sayılacak yer, alanın içindeki saat ya da puan gibi sürekli değişen yazılar içindir.</p>
     <div class="row-actions"><button class="btn" data-area="search">Yeniden bul</button><span class="grow"></span><button class="btn" data-area="cancel">Vazgeç</button><button class="btn lime" data-area="go">${icon("pin")}İzlemeye başla</button></div></div>`;
   const q = (s) => wrap.querySelector(s);
-  const [stage, box, read] = [q(".area-stage"), q(".area-box"), q(".area-read b")];
-  let area, drag = null, timer = null, turn = 0;
+  const [stage, read] = [q(".area-stage"), q(".area-read b")];
+  let boxes = [], active = null, drag = null, timer = null, turn = 0;      /* boxes: { kind: "read" | "skip", a: [x, y, w, h], el } */
+  const areasOf = (kind) => boxes.filter((b) => b.kind === kind).map((b) => b.a);
   const showText = (text) => { read.textContent = text || "—"; };
-  const draw = () => ["left", "top", "width", "height"].forEach((k, i) => { box.style[k] = `${area[i] * 100}%`; });
-  const reread = () => {
+  const draw = () => {
+    for (const b of boxes) ["left", "top", "width", "height"].forEach((k, i) => { b.el.style[k] = `${b.a[i] * 100}%`; });
+    q(".area-dim g").innerHTML = boxes.map(({ a: [x, y, w, h] }) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#000"/>`).join("");
+  };
+  const reread = (delay = 250) => {
     clearTimeout(timer);
     const mine = ++turn;                                       /* geç gelen eski okuma yenisinin üstüne yazmasın */
-    timer = setTimeout(async () => { const text = await call("ocr_area_text", area); if (mine === turn) showText(text); }, 250);
+    const box = active && active.kind === "read" ? active : boxes.find((b) => b.kind === "read");
+    timer = setTimeout(async () => { const text = await call("ocr_area_text", box.a, areasOf("skip")); if (mine === turn) showText(text); }, delay);
+  };
+  const select = (box) => {
+    active = box;
+    for (const b of boxes) b.el.classList.toggle("on", b === box);
+    let n = 0;
+    for (const b of boxes) if (b.kind === "read") b.el.dataset.n = areasOf("read").length > 1 ? ++n : "";
+    q("[data-area=remove]").disabled = box.kind === "read" && areasOf("read").length === 1;
+    for (const kind of ["read", "skip"]) q(`[data-area=add-${kind}]`).disabled = areasOf(kind).length >= AREA_LIMIT[kind];
+    q(".area-read span").textContent = I18N.t(box.kind === "read" ? "Bu alanda okunan" : "Bu kutudaki yazı okunmaz. Alanda okunan");
+  };
+  const activate = (box) => {
+    if (active !== box) { select(box); reread(0); }
+    if (document.activeElement !== box.el) box.el.focus();
+  };
+  const add = (kind, a) => {
+    const el = document.createElement("div");
+    el.className = `area-box ${kind}`;
+    el.tabIndex = 0;
+    el.setAttribute("role", "group");
+    el.setAttribute("aria-label", I18N.t(kind === "read" ? "İzlenecek alan" : "Yok sayılacak yer"));
+    el.innerHTML = ["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((g) => `<i data-grip="${g}"></i>`).join("");
+    const box = { kind, a, el };
+    boxes.push(box);
+    stage.appendChild(el);
+    el.addEventListener("focus", () => activate(box));
+    el.addEventListener("pointerdown", (ev) => {
+      if (ev.button) return;
+      ev.preventDefault();
+      activate(box);
+      el.setPointerCapture(ev.pointerId);
+      drag = { x: ev.clientX, y: ev.clientY, from: box.a, grip: ev.target.dataset.grip || "" };
+    });
+    el.addEventListener("pointermove", (ev) => {
+      if (!drag || active !== box) return;
+      const r = stage.getBoundingClientRect();
+      box.a = moveArea(drag.from, (ev.clientX - drag.x) / r.width, (ev.clientY - drag.y) / r.height, drag.grip);
+      draw();
+    });
+    for (const name of ["pointerup", "pointercancel"]) el.addEventListener(name, () => { if (drag) { drag = null; reread(); } });
+    return box;
   };
   const load = (r) => {
     turn++;
-    area = r.area;
+    for (const b of boxes) b.el.remove();
+    boxes = [];
+    r.areas.forEach((a) => add("read", a));
+    (r.ignored || []).forEach((a) => add("skip", a));
     q("img").src = r.image;
-    q(".area-note").textContent = AREA_NOTE[r.origin];
+    q(".area-note").textContent = I18N.t(AREA_NOTE[r.origin]);
+    select(boxes[0]);
     showText(r.text);
     draw();
   };
-  const close = (chosen) => { clearTimeout(timer); turn++; wrap.remove(); call("ocr_area_watch", chosen); };
-  box.addEventListener("pointerdown", (ev) => {
-    if (ev.button) return;
-    ev.preventDefault();
-    box.focus();
-    box.setPointerCapture(ev.pointerId);
-    drag = { x: ev.clientX, y: ev.clientY, from: area, grip: ev.target.dataset.grip || "" };
-  });
-  box.addEventListener("pointermove", (ev) => {
-    if (!drag) return;
-    const r = stage.getBoundingClientRect();
-    area = moveArea(drag.from, (ev.clientX - drag.x) / r.width, (ev.clientY - drag.y) / r.height, drag.grip);
+  const removeActive = () => {
+    if (active.kind === "read" && areasOf("read").length === 1) return;
+    active.el.remove();
+    boxes = boxes.filter((b) => b !== active);
+    select(boxes[0]);
+    boxes[0].el.focus();
     draw();
-  });
-  for (const name of ["pointerup", "pointercancel"]) box.addEventListener(name, () => { if (drag) { drag = null; reread(); } });
+    reread();
+  };
+  const close = (chosen) => { clearTimeout(timer); turn++; wrap.remove(); call("ocr_area_watch", chosen).then(loadOcrProfiles); };
   wrap.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") { close(null); return; }
+    if (!ev.target.classList.contains("area-box")) return;
+    if (ev.key === "Delete") { removeActive(); return; }
     const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
-    if (!step || ev.target !== box) return;
+    if (!step) return;
     ev.preventDefault();
-    area = moveArea(area, step[0] * 0.01, step[1] * 0.01, ev.shiftKey ? "se" : "");
+    active.a = moveArea(active.a, step[0] * 0.01, step[1] * 0.01, ev.shiftKey ? "se" : "");
     draw();
     reread();
   });
   wrap.addEventListener("click", async (ev) => {
     const act = ev.target.closest("[data-area]");
     if (!act) return;
-    if (act.dataset.area !== "search") { close(act.dataset.area === "go" ? area : null); return; }
-    act.disabled = true;
-    const r = await call("ocr_area_preview", 0, true);
-    act.disabled = false;
-    if (r && r.ok && wrap.isConnected) load(r);
-    else if (r && !r.ok) toast({ title: "Pencere önizlemesi açılamadı", text: r.error, tone: "warn" });
+    const what = act.dataset.area;
+    if (what === "cancel") close(null);
+    else if (what === "go") close({ areas: areasOf("read"), ignored: areasOf("skip") });
+    else if (what === "remove") removeActive();
+    else if (what === "add-read" || what === "add-skip") {
+      const [x, y, w, h] = areasOf("read")[0];                 /* yeni alan boş üst kısma, yok sayılacak yer ilk alanın içine */
+      const n = boxes.length - 1;
+      const box = add(what.slice(4), what === "add-read" ? [0.3, 0.06 + 0.13 * (n % 4), 0.4, 0.1] : [x + w * 0.6, y + h * 0.1, w * 0.3, h * 0.4]);
+      draw();
+      activate(box);
+    } else {
+      act.disabled = true;
+      const r = await call("ocr_area_preview", 0, true);
+      act.disabled = false;
+      if (r && r.ok && wrap.isConnected) load(r);
+      else if (r && !r.ok) toast({ title: "Pencere önizlemesi açılamadı", text: r.error, tone: "warn" });
+    }
   });
-  load(first);
   document.body.appendChild(wrap);
-  box.focus();
+  load(first);
+  boxes[0].el.focus();
 }
 
 /* ── Toplu çeviri ──────────────────────────────────────────────────── */
@@ -844,19 +939,35 @@ async function loadEditor(reset) {
   $("#reviewCount").textContent = reviewTotal;
   $("#reviewCount").classList.toggle("hidden", !reviewTotal);
   if (!sources.length) { box.innerHTML = `<div class="empty">Bu proje için henüz çeviri yok. Stüdyo'dan çeviriyi başlat.</div>`; return; }
-  const ed = S.editor && S.editor.path === active.path ? S.editor : { path: active.path, model: null, query: "", onlyReview: false, onlyDirty: false, dirty: {} };
+  // Toplu çeviri gibi soru sorulamayan bir geçişte kaydedilmemiş düzeltmeler bekletilir, projeye dönünce geri gelir
+  if (S.editor && S.editor.path !== active.path && unsavedEdits(S.editor)) S.drafts[S.editor.path] = S.editor;
+  const draft = S.drafts[active.path];
+  delete S.drafts[active.path];
+  const ed = S.editor && S.editor.path === active.path ? S.editor : draft || { path: active.path, model: null, query: "", onlyReview: false, onlyDirty: false, dirty: {} };
   if (!ed.model || !sources.some((s) => s.model === ed.model)) ed.model = (sources.find((s) => s.model === S.settings.model) || sources[0]).model;
   ed.sources = sources;
   S.editor = ed;
   if (reset) { ed.items = []; ed.offset = 0; }
-  const [res, incons] = await Promise.all([call("editor_load", ed.model, ed.query, ed.onlyReview, ed.offset, 80),
+  const [res, incons] = await Promise.all([call("editor_load", ed.model, ed.query, ed.onlyReview, ed.offset, 80, ed.onlyReview ? ed.kind || "" : ""),
     reset || !ed.incons ? call("editor_inconsistent", ed.model) : Promise.resolve(ed.incons)]);
   ed.incons = incons || [];
   if (!res) return;
   ed.total = res.total;
   ed.undo = res.undo || "";
+  ed.kinds = res.kinds || [];
+  ed.approved = res.approved || 0;
   ed.items = reset ? res.items : ed.items.concat(res.items);
   renderEditor();
+  if (reset) countReview(ed);
+}
+
+/* "İncelenmeli" sayısı bütün satırların denetimini ister: editör açıldıktan sonra gelir */
+async function countReview(ed) {
+  const res = await call("editor_counts", ed.model);
+  if (!res || S.editor !== ed) return;
+  ed.review = res.review;
+  const badge = $('[data-edtab="review"] span');
+  if (badge) badge.textContent = fmt(res.review);
 }
 
 /* Başlıktaki Kaydet / Oyuna uygula düğmeleri editörün durumunu izler */
@@ -877,35 +988,68 @@ function renderEditor() {
   const rows = shown.map(([it, i]) => {
     const value = it.src in ed.dirty ? ed.dirty[it.src] : it.tr;
     const why = (it.why || []).map((w) => I18N.t(w)).join(" · ");
-    return `<div class="trow ${it.flag ? "flag" : ""} ${it.src in ed.dirty ? "dirty" : ""}">
+    return `<div class="trow ${it.flag ? "flag" : ""} ${it.approved ? "approved" : ""} ${it.src in ed.dirty ? "dirty" : ""}">
       <span class="row-dot" aria-hidden="true"></span>
-      <div class="cell-src selectable">${highlightTags(it.src)}${it.flag ? `<div class="cell-why">${esc(why || I18N.t("İncelenmeli"))}</div>` : ""}</div>
+      <div class="cell-src selectable">${it.who ? `<div class="cell-who" data-no-i18n>${esc(it.who)}</div>` : ""}${highlightTags(it.src)}${it.flag ? `<div class="cell-why">${esc(why || I18N.t("İncelenmeli"))}</div>` : ""}</div>
       <div class="cell-tr"><textarea rows="1" data-edit="${i}" spellcheck="false" aria-label="Çeviri">${esc(value)}</textarea></div>
-      <div class="cell-act"><button class="sq ed-cmp" data-cmp="${i}" title="Başka modellerle karşılaştır">${icon("swap")}</button>
+      <div class="cell-act"><button class="sq ed-ok" data-approve="${i}" aria-pressed="${!!it.approved}" title="${it.approved ? "Onayı kaldır" : "Onayla: bu satır bir daha çevrilmez (Ctrl+Enter)"}">${icon("check")}</button>
+        <button class="sq ed-cmp" data-cmp="${i}" title="Başka modellerle karşılaştır">${icon("swap")}</button>
         ${it.src in ed.dirty ? `<button class="sq" data-revert="${i}" title="Değişikliği geri al">${icon("undo")}</button>` : ""}</div>
       ${ed.compare && ed.compare.i === i ? compareBox(ed.compare) : ""}</div>`;
   }).join("");
   const tab = ed.onlyIncons ? "incons" : ed.onlyDirty ? "dirty" : ed.onlyReview ? "review" : "all";
   const incons = ed.incons || [];
-  const tabs = [["all", "Tümü", source.count || ed.total], ["review", "İncelenmeli", source.review || 0],
+  const tabs = [["all", "Tümü", source.count || ed.total], ["review", "İncelenmeli", ed.review ?? (source.review || 0)],
     ["incons", "Tutarsız", incons.length], ["dirty", "Düzenlenen", dirtyCount]]
     .map(([id, label, n]) => `<button class="filter ${tab === id ? "on" : ""}" role="tab" aria-selected="${tab === id}" data-edtab="${id}">${label}<span>${fmt(n)}</span></button>`).join("");
   $("#editorBody").innerHTML = `
     <div class="toolbar ed-bar">
       <div class="filters" role="tablist">${tabs}</div>
-      ${tab === "review" && source.review ? `<button class="btn" id="edFix" ${S.busy ? "disabled" : ""} title="Turuncu satırları sorunlarıyla birlikte bir sohbet modeline (Gemini, OpenAI, Claude, Ollama, yerel Gemma 4) düzelttirir">${icon("sparkle")}İncelenmelileri düzelt</button>` : ""}
+      ${tab === "review" && ed.total ? `<button class="btn" id="edFix" ${S.busy ? "disabled" : ""} title="Turuncu satırları sorunlarıyla birlikte bir sohbet modeline (Gemini, OpenAI, Claude, Ollama, yerel Gemma 4) düzelttirir">${icon("sparkle")}${ed.kind ? "Bu türü düzelt" : "İncelenmelileri düzelt"}</button>` : ""}
       <span class="tx-spacer"></span>
       ${ed.undo ? `<button class="btn" id="edUndo" ${S.busy ? "disabled" : ""} title="Geri al: ${esc(ed.undo)}" aria-label="Geri al: ${esc(ed.undo)}">${icon("undo")}Geri al</button>` : ""}
       ${ed.sources.length > 1 ? `<select class="input" id="edModel" aria-label="Çeviri motoru">${ed.sources.map((x) => `<option value="${x.model}" ${x.model === ed.model ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select>` : ""}
       <input class="input ed-search" id="edSearch" placeholder="Kaynak veya çeviride ara" value="${esc(ed.query)}" spellcheck="false">
       <button class="btn ${ed.find ? "on" : ""}" id="edFindBtn" aria-expanded="${!!ed.find}">${icon("search")}Bul ve değiştir</button>
     </div>
+    ${tab === "review" && (ed.kinds || []).length ? `<div class="filters ed-kinds" role="group" aria-label="Sorun türü">
+      <button class="filter ${ed.kind ? "" : "on"}" data-edkind="" aria-pressed="${!ed.kind}">Hepsi</button>
+      ${ed.kinds.map((k) => `<button class="filter ${ed.kind === k.id ? "on" : ""}" data-edkind="${k.id}" aria-pressed="${ed.kind === k.id}">${esc(k.label)}<span>${fmt(k.count)}</span></button>`).join("")}</div>` : ""}
     ${ed.find ? findBox(ed.find) : ""}
     ${tab === "incons" ? inconsBox(incons) : `<div class="table ed-table"><div class="trow head"><span></span><div>Kaynak</div><div>Çeviri</div><div></div></div>${rows || `<div class="empty" style="margin:16px;border:0">Eşleşen satır yok.</div>`}
-      <div class="ed-foot"><span>${fmt(Math.min(ed.items.length, ed.total))} / ${fmt(ed.total)} satır</span>
-        ${ed.items.length < ed.total ? `<button class="btn sm" id="edMore">Daha fazla yükle (${fmt(ed.total - ed.items.length)} kaldı)</button>` : ""}</div></div>`}`;
+      <div class="ed-foot"><span>${fmt(Math.min(ed.items.length, ed.total))} / ${fmt(ed.total)} satır${ed.approved ? ` · ${fmt(ed.approved)} onaylı` : ""}</span>
+        ${ed.items.length < ed.total ? `<button class="btn sm" id="edMore">Daha fazla yükle (${fmt(ed.total - ed.items.length)} kaldı)</button>` : ""}</div></div>
+      <div class="ed-around hidden" id="edAround" aria-live="off"></div>`}`;
   $$("#editorBody textarea").forEach(autoGrow);
   syncEditorButtons();
+}
+
+/* Üzerinde çalışılan satırın oyunda önceki ve sonraki satırı: sayfanın altında sabit durur, satırlar kaymaz */
+function showAround(it) {
+  const box = $("#edAround");
+  if (!box) return;
+  const side = (label, x) => `<div class="around-side"><span class="around-label">${label}</span>${x
+    ? `<span class="selectable">${highlightTags(x.src)}</span>${x.tr && x.tr !== x.src ? `<span class="around-tr selectable">${highlightTags(x.tr)}</span>` : ""}`
+    : `<span class="muted">—</span>`}</div>`;
+  box.classList.toggle("hidden", !it || !(it.before || it.after));
+  if (it) box.innerHTML = side("Önceki satır", it.before) + side("Sonraki satır", it.after);
+}
+
+/* Satırı onaylar ya da onayını kaldırır; değiştirilmiş satır önce kaydedilir (elle yazılan çeviri onaylı sayılır) */
+async function approveRow(i) {
+  const ed = S.editor, it = ed.items[i], edited = it.src in ed.dirty;
+  const value = edited ? ed.dirty[it.src] : it.tr;
+  if (!value) return false;
+  const on = edited || !it.approved;
+  const res = edited ? await call("editor_save", ed.model, { [it.src]: value }) : await call("editor_approve", ed.model, [it.src], on);
+  if (!res || !res.ok) { if (res) toast({ title: res.msg, tone: "error" }); return false; }
+  if (edited) { delete ed.dirty[it.src]; it.tr = value; }
+  if (on !== !!it.approved) ed.approved = Math.max(0, (ed.approved || 0) + (on ? 1 : -1));
+  it.approved = on;
+  if (on) { it.flag = false; it.why = []; }
+  renderEditor();
+  countReview(ed);
+  return true;
 }
 
 /* Bul ve değiştir paneli: önizleme sunucuda bütün çevirilerde yapılır (etiketlerin içine dokunulmaz) */
@@ -946,6 +1090,34 @@ function inconsBox(groups) {
     </section>`).join("")}</div>`;
 }
 
+const unsavedEdits = (ed) => Object.keys((ed && ed.dirty) || {}).length;
+
+/* Kaydedilmemiş düzeltme varken proje, motor ya da pencere kapanıyorsa sorar. false: kullanıcı vazgeçti, hiçbir şey değişmez. */
+async function leaveEdits() {
+  const ed = S.editor, n = unsavedEdits(ed);
+  if (!n) return true;
+  if ($(".modal-wrap.leave")) return false;                 // soru zaten ekranda
+  const answer = await new Promise((resolve) => {
+    const wrap = document.createElement("div");
+    wrap.className = "modal-wrap leave";
+    wrap.innerHTML = `<div class="modal"><h3>${fmt(n)} düzeltme kaydedilmedi</h3><p>Kaydetmeden geçersen bu satırlar eski hâline döner.</p>
+      <div class="row-actions"><button class="btn" data-leave="stay">Vazgeç</button><button class="btn" data-leave="drop">Kaydetme</button><button class="btn lime" data-leave="save">Kaydet</button></div></div>`;
+    const close = (value) => { wrap.remove(); resolve(value); };
+    wrap.addEventListener("click", (ev) => { const b = ev.target.closest("[data-leave]"); if (b) close(b.dataset.leave); });
+    wrap.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); close("stay"); } });
+    document.body.appendChild(wrap);
+    $("[data-leave='save']", wrap).focus();
+  });
+  if (answer === "stay") return false;
+  if (answer === "save") {
+    const res = await call("editor_save", ed.model, ed.dirty);
+    if (res) toast({ title: res.msg, tone: res.ok ? "ok" : "error" });
+    if (!res || !res.ok) return false;
+  }
+  ed.dirty = {}; ed.onlyDirty = false;
+  return true;
+}
+
 async function saveEditor() {
   const ed = S.editor;
   if (!ed || !Object.keys(ed.dirty).length) return;
@@ -967,7 +1139,7 @@ function compareBox(c) {
   if (c.loading) return `<div class="cmp-box"><span class="spinner"></span> Hazır motorlarla çevriliyor…</div>`;
   return `<div class="cmp-box">${c.results.map((r, k) => `<div class="cmp-row ${r.ok ? "" : "bad"}">
       <div class="cmp-head"><b>${esc(r.model)}</b>${r.ok && r.latency ? `<span>${fmt((r.latency / 1000).toFixed(1))} sn</span>` : ""}</div>
-      <div class="cmp-text">${r.ok ? highlightTags(r.text) : esc(r.text)}</div>
+      <div class="cmp-text">${r.hint ? `<small title="Oyundaki benzer satır">${highlightTags(r.hint)}</small>` : ""}${r.ok ? highlightTags(r.text) : esc(r.text)}</div>
       ${r.ok ? `<button class="btn sm" data-cmp-use="${k}">${icon("check")}Kullan</button>` : ""}</div>`).join("")}
     <button class="btn sm ghost" data-cmp-close>Kapat</button></div>`;
 }
@@ -986,11 +1158,14 @@ async function loadGlossary() {
     const data = (await call("project_glossary_load")) || { rows: [], address: "sen", notes: "" };
     g.rows = data.rows;
     g.address = data.address;
+    g.people = data.people || [];
     const scannable = ["renpy", "rpgmaker"].includes(data.engine);
     panel.classList.remove("hidden");
+    renderProposals(data.proposals || {});
     panel.innerHTML = `
       <div class="panel-head"><div><div class="panel-title">Oyuna özel bağlam</div>
         <p class="panel-desc">Bu bilgiler yapay zekâya talimat olarak gider; terimler tüm motorlarda kullanılır.</p></div>
+        <button class="btn" data-action="propose-terms" ${S.busy ? "disabled" : ""} title="Karakterleri ve sık geçen adları seçili sohbet modeline sorar; onaylamadan çeviriye girmez">${icon("sparkle")}Karakter ve terim öner</button>
         <button class="btn" id="gScan" ${scannable ? "" : "disabled title='Bu motor için desteklenmiyor'"}>${icon("scan")}Karakterleri tara</button></div>
       <div class="form-grid">
         <div><div class="field-label">Hitap</div>
@@ -999,12 +1174,65 @@ async function loadGlossary() {
           <textarea class="input" id="gNotes" rows="3" placeholder="Ör. Ortaçağ fantastik dünya. Elena kraliçe, Marcus onun ağabeyi. Küfürler yumuşatılmasın.">${esc(data.notes)}</textarea></div>
         ${data.engine === "unreal" ? `<div class="full"><div class="field-label">AES anahtarı <span style="color:var(--muted);font-weight:400">· yalnızca paketleri şifreli Unreal oyunları için</span></div>
           <input class="input" style="font-family:var(--mono)" id="gAes" value="${esc(data.aes_key || "")}" placeholder="0x… (64 hane onaltılık veya base64)" spellcheck="false"></div>` : ""}
-      </div>`;
+      </div>
+      <div class="field-label people-label">Karakterler</div>
+      <p class="field-hint">Cinsiyet ve üslup, karakterin geçtiği satırlarla birlikte modele gider.</p>
+      <div id="gPeople"></div>`;
+    renderPeople();
   } else {
     panel.classList.add("hidden");
+    renderProposals({});
     g.rows = (await call("glossary_load", g.kind)) || [];
   }
   renderGlossary();
+}
+
+const genderOptions = (value) => [["", "Belirsiz"], ["f", "Kadın"], ["m", "Erkek"]]
+  .map(([id, label]) => `<option value="${id}" ${id === (value || "") ? "selected" : ""}>${label}</option>`).join("");
+
+/* Karakter kartları: ad, cinsiyet, üslup notu */
+function renderPeople() {
+  $("#gPeople").innerHTML = S.glossary.people.map((p, i) => `<div class="person">
+      <input class="input" data-person="${i}" data-f="name" value="${esc(p.name)}" placeholder="Ad" aria-label="Ad" spellcheck="false">
+      <select class="input" data-person="${i}" data-f="gender" aria-label="Cinsiyet">${genderOptions(p.gender)}</select>
+      <input class="input" data-person="${i}" data-f="note" value="${esc(p.note)}" maxlength="160" placeholder="Ör. kraliçe, resmi konuşur" aria-label="Üslup notu" spellcheck="false">
+      <button class="sq" data-person-del="${i}" title="Sil">${icon("trash")}</button></div>`).join("")
+    + `<button class="btn sm" id="gPersonAdd">${icon("plus")}Karakter ekle</button>`;
+}
+
+/* Modelin önerdiği karakter ve terimler: işaretlenenler, düzeltilmiş hâliyle sözlüğe geçer */
+function renderProposals(data) {
+  const box = $("#glossaryProposals");
+  const rows = [...(data.people || []).map((x) => ({ ...x, src: x.name, person: true })), ...(data.terms || []).map((x) => ({ ...x, src: x.term }))];
+  S.glossary.proposals = rows.map((x) => ({ ...x, on: true }));
+  box.classList.toggle("hidden", !rows.length);
+  if (!rows.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="panel-head"><div><div class="panel-title">Önerilen karakterler ve terimler</div>
+      <p class="panel-desc">Yanlış olanın işaretini kaldır ya da karşılığını düzelt. Onayladıkların her satırda aynı karşılıkla kullanılır.</p></div>
+      <button class="btn" id="gPropDrop">Hiçbirini alma</button><button class="btn lime" id="gPropTake">${icon("check")}Seçilenleri onayla</button></div>
+    <div class="prop-list">${S.glossary.proposals.map((x, i) => `<div class="prop">
+      <input type="checkbox" data-prop="${i}" data-f="on" checked aria-label="${esc(x.src)}">
+      <span class="prop-src selectable" data-no-i18n>${esc(x.src)}</span>
+      <input class="input" data-prop="${i}" data-f="target" value="${esc(x.target)}" aria-label="Karşılığı" spellcheck="false">
+      ${x.person ? `<select class="input" data-prop="${i}" data-f="gender" aria-label="Cinsiyet">${genderOptions(x.gender)}</select>
+        <input class="input" data-prop="${i}" data-f="note" value="${esc(x.note)}" maxlength="160" aria-label="Üslup notu" spellcheck="false">`
+      : `<span class="prop-note" data-no-i18n>${esc(x.note || "")}</span>`}</div>`).join("")}</div>`;
+}
+
+async function takeProposals(all) {
+  const picked = all ? S.glossary.proposals.filter((x) => x.on) : [];
+  if (!(await saveGlossary())) return;                         // formdaki kaydedilmemiş değişiklikler kaybolmasın
+  const res = await call("project_proposals_accept", picked.filter((x) => x.person), picked.filter((x) => !x.person));
+  if (!res) return;
+  toast({ title: picked.length ? `${fmt(res.count)} karşılık sözlüğe eklendi` : "Öneriler silindi", tone: "ok" });
+  loadGlossary();
+}
+
+async function saveGlossary() {
+  const g = S.glossary;
+  return g.kind === "project"
+    ? await call("project_glossary_save", g.rows, g.address || "sen", ($("#gNotes") || {}).value || "", $("#gAes") ? $("#gAes").value : null, g.people)
+    : await call("glossary_save", g.kind, g.rows);
 }
 
 function renderGlossary() {
@@ -1028,7 +1256,7 @@ function renderBackups(list) {
   const box = $("#backupList");
   if (!active) { box.innerHTML = `<div class="empty">Yedekleri görmek için önce kütüphaneden bir proje aç.</div>`; return; }
   if (!list || !list.length) { box.innerHTML = `<div class="empty">Bu proje için henüz yedek yok. Çeviri başlatıldığında otomatik alınır.</div>`; return; }
-  const oldest = list.length - 1 - [...list].reverse().findIndex((b) => !b.archive);
+  const oldest = list.length - 1 - [...list].reverse().findIndex((b) => !b.archive && !b.old);
   const total = list.reduce((a, b) => a + (b.size || 0), 0);
   const rows = list.map((b, i) => b.archive ? `
     <div class="bk-row">
@@ -1038,7 +1266,7 @@ function renderBackups(list) {
       <button class="btn sm" data-action="restore-archive" ${S.busy ? "disabled" : ""}>${icon("undo")}Arşivi geri koy</button>
     </div>` : `
     <div class="bk-row">
-      <div class="grow"><div class="title">${esc(b.date)}${i === oldest ? ' <span class="pill lime">En eski · orijinal</span>' : ""}</div>
+      <div class="grow"><div class="title">${esc(b.date)}${b.old ? ' <span class="pill warn">Eski sürüm</span>' : i === oldest ? ' <span class="pill lime">En eski · orijinal</span>' : ""}</div>
         <div class="sub">${esc(b.engine)} · ${fmt(b.files)} dosya · ${(b.size / 1048576).toFixed(2)} MB</div></div>
       <button class="btn sm" data-action="open-path" data-path="${esc(b.path)}">${icon("folder")}Göster</button>
       <button class="btn sm" data-action="restore" data-path="${esc(b.path)}" ${S.busy ? "disabled" : ""}>${icon("undo")}Geri yükle</button>
@@ -1102,6 +1330,7 @@ function renderProviders() {
   $("#providerDetail").innerHTML = `
     <div class="panel-head"><div><div class="panel-title">${esc(p.title)}</div><p class="panel-desc">${esc(p.desc)}</p></div></div>
     ${fields ? `<div class="form-grid">${fields}</div>` : ""}${extra}
+    ${(S.modelNotes || {})[p.id] ? `<div class="field-hint" id="modelNote">${esc(S.modelNotes[p.id])}</div>` : ""}
     <div class="row-actions">
       ${p.fields.length ? `<button class="btn" data-action="save-provider">${icon("check")}Kaydet</button>` : ""}
       <button class="btn" data-action="test-provider">${icon("zap")}${p.fields.length ? "Bağlantıyı test et" : "Durumu kontrol et"}</button>
@@ -1172,11 +1401,9 @@ async function saveProviders(active) {
   if (active) data.active = active;
   const res = await call("save_providers", data);
   if (!res) return;
-  for (const [k, v] of Object.entries(data)) {
-    if (k === "gemini_keys") S.providers[k] = v.split("\n").map((x) => x.trim()).filter(Boolean);
-    else if (k !== "active") S.providers[k] = v;
-  }
+  S.providers = res.providers;      // anahtarlar maskeli döner
   S.settings = res.settings;
+  S.modelNotes = res.model_notes || {};
   syncSettingsUi(); renderProviders(); renderEngineCard(); renderHero();
   toast({ title: active ? `${S.state.model_labels[active]} varsayılan motor yapıldı` : "Sağlayıcı ayarları kaydedildi", tone: "ok" });
 }
@@ -1205,7 +1432,7 @@ async function testProvider() {
 const LLM_TIERS = [
   ["light", "Hafif · zayıf bilgisayarlar", "Ekran kartı olmadan ya da 2-4 GB ekran kartıyla çalışır. Dizüstü ve eski bilgisayarlar için."],
   ["medium", "Orta · çoğu oyun bilgisayarı", "6-8 GB ekran kartı belleğiyle hızlı çalışır; kalite ve hız dengesi."],
-  ["heavy", "Ağır · güçlü ekran kartları", "10 GB ve üstü ekran kartı belleği ister; en yüksek çeviri kalitesi."],
+  ["heavy", "Ağır · güçlü ekran kartları", "10 GB ve üstü ekran kartı belleği ister; Gemma 4 modelleri kalite editörü olarak da kullanılır."],
 ];
 
 function llmRequirement(m, vram) {
@@ -1308,7 +1535,7 @@ function renderLlm() {
     <button class="btn llm-toggle ${S.llmAll ? "open" : ""}" data-action="llm-all">${icon("chev-r")}${S.llmAll ? "Ayrıntıları gizle" : "Puanları ve gereksinimleri göster"}</button>
     ${S.llmAll ? `${all}
       <p class="field-hint">Puanlar Capri'nin kendi testinden: WMT24++ (İngilizce → 14 dil, Türkçe 60 cümle) chrF++ ve 24 oyun satırında etiket koruma. Hızlar RTX 5070 ile ölçüldü (OPUS-MT ve NLLB işlemcide).</p>
-      <p class="field-hint">TranslateGemma ve MiLMMT Gemma kullanım şartlarına, Gemma 4 ve Hy-MT2 Apache 2.0, OPUS-MT CC-BY 4.0, NLLB CC-BY-NC 4.0 (ticari olmayan) lisansına tabidir.</p>` : ""}`);
+      <p class="field-hint">TranslateGemma ve MiLMMT Gemma kullanım şartlarına, Gemma 4 ve Hy-MT2/Hy-MT3 Apache 2.0, OPUS-MT CC-BY 4.0, NLLB CC-BY-NC 4.0 (ticari olmayan) lisansına tabidir.</p>` : ""}`);
 }
 
 function renderModels() {
@@ -1434,6 +1661,31 @@ async function loadOcrWindows() {
   $("#ocrAutoBtn").disabled = !r.selected;
 }
 
+/* Kayıtlı oyunlar: alanları bir kez ayarlanan oyun, sonra kısayolla ya da buradan aynı alanlarla başlar. */
+async function loadOcrProfiles() {
+  S.ocrProfiles = (await call("ocr_profiles")) || [];
+  $("#ocrProfilesPanel").classList.toggle("hidden", !S.ocrProfiles.length);
+  setHtml($("#ocrProfiles"), S.ocrProfiles.map((p, i) => `<div class="list-row"><div class="list-icon">${icon("gamepad")}</div>
+    <div class="grow"><div class="title" data-no-i18n>${esc(p.title || p.exe)}</div>
+      <div class="sub">${[`${p.areas} alan`, p.ignored ? `${p.ignored} yok sayılan yer` : "", p.place === "over" ? "Orijinalin üstünde" : "Alanın altında"]
+        .filter(Boolean).map((t) => `<span>${t}</span>`).join(" · ")}</div></div>
+    ${p.hwnd ? `<button class="btn" data-action="ocr-profile-start" data-i="${i}">${icon("pin")}İzle</button>` : '<span class="pill">Kapalı</span>'}
+    <button class="btn" data-action="ocr-profile-forget" data-i="${i}">Unut</button></div>`).join(""));
+}
+
+/* Yazı okuyucu: Windows'un OCR'ı ya da indirilen PP-OCR. */
+function renderOcrReader(reader) {
+  const on = S.settings.ocr_reader !== "windows";
+  setHtml($("#ocrReader"), `<div class="set-text"><b>Yazı okuyucu</b><span>${!reader.ready
+      ? "PP-OCR süslü ve küçük yazıyı daha doğru okur; Latin alfabeli dilleri, Japoncayı ve Çinceyi dil paketi istemeden tanır. Bilgisayarında çalışır."
+      : !reader.supported ? "PP-OCR oyunun dilini tanımıyor; bu dilde Windows OCR kullanılır."
+        : "PP-OCR daha doğru okur, Windows OCR daha az işlemci kullanır."}</span></div>
+    <div class="set-ctl">${reader.ready
+      ? `<div class="seg"><button data-reader="pp" class="${on ? "on" : ""}">PP-OCR</button><button data-reader="windows" class="${on ? "" : "on"}">Windows OCR</button></div>
+        <button class="btn" data-action="ocr-reader-remove">Kaldır</button>`
+      : `<button class="btn" data-action="ocr-reader-install" ${S.busy ? "disabled" : ""}>${icon("download")}PP-OCR'ı indir (≈${reader.mb || 47} MB)</button>`}</div>`);
+}
+
 function renderOcr() {
   if (!S.state) return;
   const o = S.ocr || {};
@@ -1454,8 +1706,16 @@ function renderOcr() {
   const hk = o.hotkeys || {};
   const hkPill = (name) => hk[name] === undefined ? '<span class="pill">Bekleniyor</span>'
     : hk[name] ? '<span class="pill ok">Kayıtlı</span>' : '<span class="pill warn">Başka uygulamada kullanılıyor</span>';
+  const reader = o.reader || {};
+  renderOcrReader(reader);
+  const pack = o.missing_pack || {};
+  setHtml($("#ocrPack"), !pack.level ? "" : `<div class="set-text"><b>${esc(pack.language)} dil paketi yüklü değil</b><span>${pack.level === "unreadable"
+      ? "Windows OCR bu dildeki yazıları okuyamaz. Ekran çevirisinin çalışması için paketi yükle, sonra Capri'yi yeniden aç."
+      : "Yazılar aynı alfabedeki başka bir paketle okunuyor; harf hataları olabilir. Paketi yüklersen daha doğru okunur."}</span></div>
+    <div class="set-ctl">${pack.pp ? "<span>PP-OCR bu dili paketsiz okur.</span>" : ""}<button class="btn" data-action="ocr-pack">Windows dil ayarlarını aç</button></div>`);
+  $("#ocrPack").classList.toggle("hidden", !pack.level);
   $("#ocrRows").innerHTML = `
-    <div class="engine-row"><span>OCR motoru</span><span>${o.available ? `Windows OCR · ${esc(o.languages)}` : esc(o.error || "—")}</span></div>
+    <div class="engine-row"><span>OCR motoru</span><span>${!o.available ? esc(o.error || "—") : reader.active ? "PP-OCR" : `Windows OCR · ${esc(o.languages)}`}</span></div>
     <div class="engine-row"><span>${esc(prettyKey(S.settings.ocr_hotkey))}</span><span>${hkPill("ocr")}</span></div>
     <div class="engine-row"><span>${esc(prettyKey(S.settings.pin_hotkey))}</span><span>${hkPill("pin")}</span></div>`;
   const pinBtn = $("#ocrPinBtn");
@@ -1697,6 +1957,7 @@ function openConfirm({ id, title, text }) {
 document.addEventListener("click", async (ev) => {
   const el = ev.target.closest("[data-page],[data-action],[data-filter],[data-sample],[data-win],[data-prov],[data-gkind],[data-gdel],[data-notif-action],[data-tab]");
   if (!el) return;
+  if (el.dataset.win === "close" && !(await leaveEdits())) return;
   if (el.dataset.win) { call({ min: "win_minimize", max: "win_maximize", close: "win_close" }[el.dataset.win]); return; }
   if (el.dataset.notifAction) {
     const a = JSON.parse(el.dataset.notifAction);
@@ -1758,6 +2019,8 @@ document.addEventListener("click", async (ev) => {
       break;
     case "translate": startTranslate(); break;
     case "translate-trial": startTranslate(TRIAL_LINES); break;
+    case "translate-half": startTranslate(0, null, true); break;
+    case "half-cancel": call("cancel_half_price"); break;
     case "translate-pick": {            /* büyük oyunda dosyaların okunması sürebilir */
       const label = el.innerHTML;
       el.disabled = true;
@@ -1825,6 +2088,9 @@ document.addEventListener("click", async (ev) => {
     case "ocr-history-clear": await call("ocr_history_clear"); S.ocrHistory = []; renderOcrHistory(); break;
     case "fix-runtime": call("repair_runtime_errors"); break;
     case "reapply": startTranslate(); break;
+    case "adopt-previous": call("adopt_previous"); break;
+    case "propose-terms": call("project_propose"); break;
+    case "open-proposals": S.glossary.kind = "project"; showPage("glossary"); break;
     case "copy-log": navigator.clipboard.writeText(S.log.map((e) => `[${e.time}] ${e.text}`).join("\n")).then(() => toast({ title: "Günlük panoya kopyalandı", tone: "ok" })); break;
     case "clear-log": S.log = []; renderDrawer(); break;
     case "clear-notifs": S.notifs = []; renderDrawer(); break;
@@ -1832,7 +2098,12 @@ document.addEventListener("click", async (ev) => {
     case "ocr-once": call("ocr_start_ui", "once"); break;
     case "ocr-pin": call("ocr_start_ui", "pin"); break;
     case "ocr-unpin": call("ocr_pin_stop", false); break;
-    case "ocr-windows": loadOcrWindows(); break;
+    case "ocr-windows": loadOcrWindows(); loadOcrProfiles(); break;
+    case "ocr-profile-start": call("ocr_profile_start", S.ocrProfiles[el.dataset.i].hwnd); break;
+    case "ocr-profile-forget": { const p = S.ocrProfiles[el.dataset.i]; call("ocr_profile_forget", p.exe, p.title).then(loadOcrProfiles); break; }
+    case "ocr-reader-install": call("install_ocr_reader"); break;
+    case "ocr-reader-remove": call("remove_ocr_reader"); break;
+    case "ocr-pack": call("open_language_settings"); break;
     case "ocr-auto":
       el.disabled = true;
       call("ocr_area_preview", Number($("#ocrWindow").value)).then((r) => {
@@ -1863,6 +2134,17 @@ $("#editorBody").addEventListener("input", (ev) => {
   autoGrow(t);
   syncEditorButtons();
 });
+$("#editorBody").addEventListener("focusin", (ev) => {
+  if (ev.target.dataset.edit !== undefined) showAround(S.editor.items[Number(ev.target.dataset.edit)]);
+});
+$("#editorBody").addEventListener("keydown", async (ev) => {
+  if (ev.target.dataset.edit === undefined || !ev.ctrlKey || ev.key !== "Enter") return;
+  ev.preventDefault();
+  const i = Number(ev.target.dataset.edit), it = S.editor.items[i];
+  if ((!it.approved || it.src in S.editor.dirty) && !(await approveRow(i))) return;
+  const next = $$("#editorBody textarea").find((x) => Number(x.dataset.edit) > i);       // onayla ve sonraki satıra geç
+  if (next) { next.focus(); next.scrollIntoView({ block: "center" }); }
+});
 let edSearchTimer = null;
 $("#editorBody").addEventListener("keyup", (ev) => {
   if (ev.target.id !== "edSearch") return;
@@ -1876,15 +2158,20 @@ $("#editorBody").addEventListener("keyup", (ev) => {
   }, 300);
 });
 $("#edProject").addEventListener("change", async (ev) => {
-  const p = await call("open_project", ev.target.value);
+  const select = ev.target;
+  if (!(await leaveEdits())) { select.value = (activeProject() || {}).path || ""; return; }
+  const p = await call("open_project", select.value);
   if (!p) return;
   S.analysis = null; S.taskError = null; S.analysisError = null;
   upsertProject(p);
   renderHero(); renderAnalysis();
   loadEditor(true);
 });
-$("#editorBody").addEventListener("change", (ev) => {
-  if (ev.target.id === "edModel") { S.editor.model = ev.target.value; S.editor.dirty = {}; loadEditor(true); }
+$("#editorBody").addEventListener("change", async (ev) => {
+  if (ev.target.id !== "edModel") return;
+  const model = ev.target.value;
+  if (!(await leaveEdits())) { ev.target.value = S.editor.model; return; }
+  S.editor.model = model; S.editor.dirty = {}; loadEditor(true);
 });
 $("#page-editor").addEventListener("click", async (ev) => {
   const btn = ev.target.closest("button");
@@ -1901,12 +2188,14 @@ $("#page-editor").addEventListener("click", async (ev) => {
     if (review !== ed.onlyReview) { ed.onlyReview = review; loadEditor(true); } else renderEditor();
     return;
   }
+  if (btn.dataset.edkind !== undefined) { ed.kind = btn.dataset.edkind; loadEditor(true); return; }
+  if (btn.dataset.approve !== undefined) { approveRow(Number(btn.dataset.approve)); return; }
   if (btn.dataset.revert !== undefined) { delete ed.dirty[ed.items[Number(btn.dataset.revert)].src]; renderEditor(); return; }
   if (btn.dataset.cmp !== undefined) {
     const i = Number(btn.dataset.cmp), src = ed.items[i].src;
     ed.compare = { i, src, loading: true, results: [] };
     renderEditor();
-    const results = (await call("editor_compare", src)) || [];
+    const results = (await call("editor_compare", src, 3, S.editor.model)) || [];
     if (ed.compare && ed.compare.i === i) { ed.compare = { i, src, loading: false, results }; renderEditor(); }
     return;
   }
@@ -1950,7 +2239,7 @@ $("#page-editor").addEventListener("click", async (ev) => {
   }
   if (btn.id === "edFix") {
     if (Object.keys(ed.dirty).length) { toast({ title: "Önce değişiklikleri kaydet", tone: "warn" }); return; }
-    call("editor_fix_review", ed.model);
+    call("editor_fix_review", ed.model, null, ed.kind || "");
   }
 });
 
@@ -1970,7 +2259,27 @@ $("#glossaryAdd").addEventListener("click", () => {
   input.scrollIntoView({ block: "center" });
   input.focus();
 });
+$("#glossaryProject").addEventListener("input", (ev) => {
+  const t = ev.target;
+  if (t.dataset.person !== undefined) S.glossary.people[Number(t.dataset.person)][t.dataset.f] = t.value;
+});
+$("#glossaryProposals").addEventListener("input", (ev) => {
+  const t = ev.target;
+  if (t.dataset.prop !== undefined) S.glossary.proposals[Number(t.dataset.prop)][t.dataset.f] = t.type === "checkbox" ? t.checked : t.value;
+});
+$("#glossaryProposals").addEventListener("click", (ev) => {
+  if (ev.target.closest("#gPropTake")) takeProposals(true);
+  if (ev.target.closest("#gPropDrop")) takeProposals(false);
+});
 $("#glossaryProject").addEventListener("click", async (e) => {
+  const del = e.target.closest("[data-person-del]");
+  if (del) { S.glossary.people.splice(Number(del.dataset.personDel), 1); renderPeople(); return; }
+  if (e.target.closest("#gPersonAdd")) {
+    S.glossary.people.push({ name: "", gender: "", note: "" });
+    renderPeople();
+    $(`#gPeople [data-person="${S.glossary.people.length - 1}"]`).focus();
+    return;
+  }
   const addr = e.target.closest("[data-addr]");
   if (addr) {
     S.glossary.address = addr.dataset.addr;
@@ -1984,10 +2293,7 @@ $("#glossaryProject").addEventListener("click", async (e) => {
   }
 });
 $("#glossarySave").addEventListener("click", async () => {
-  const g = S.glossary;
-  const res = g.kind === "project"
-    ? await call("project_glossary_save", g.rows, g.address || "sen", ($("#gNotes") || {}).value || "", $("#gAes") ? $("#gAes").value : null)
-    : await call("glossary_save", g.kind, g.rows);
+  const res = await saveGlossary();
   if (!res) return;
   $("#glossaryStatus").className = "status-msg ok";
   $("#glossaryStatus").textContent = `${fmt(res.count)} terim kaydedildi`;
@@ -2034,6 +2340,7 @@ document.addEventListener("change", (e) => {
 });
 $("#ocrInterval").addEventListener("input", (e) => { $("#ocrIntervalVal").textContent = `${e.target.value} ms`; });
 $("#ocrInterval").addEventListener("change", (e) => updateSettings({ ocr_interval: Number(e.target.value) }));
+$("#ocrReader").addEventListener("click", (e) => { const b = e.target.closest("[data-reader]"); if (b) updateSettings({ ocr_reader: b.dataset.reader }); });
 $("#ocrPlace").addEventListener("click", (e) => { const b = e.target.closest("[data-place]"); if (b) updateSettings({ ocr_place: b.dataset.place }); });
 $$(".hk-input").forEach((input) => {
   input.addEventListener("focus", () => { input.classList.add("recording"); input.value = "Tuş kombinasyonuna bas…"; });
@@ -2135,7 +2442,7 @@ document.addEventListener("drop", (e) => {
 async function handleDropped(paths) {
   const path = paths[0];
   if (jsonPageActive()) { $("#jsonInput").value = path; toast({ title: "JSON girişi seçildi", text: path, tone: "ok" }); return; }
-  selectProject(await call("open_dropped", path));
+  if (await leaveEdits()) selectProject(await call("open_dropped", path));
 }
 
 window.addEventListener("pywebviewready", () => boot(window.pywebview.api));
@@ -2493,10 +2800,10 @@ const PAGE_TOURS = {
   ],
   json: [
     ['#page-json [data-action="json-file"]', "Dosya Çevirici", "Dosya Çevirici, kendi motorunu kullanan oyunların dil dosyalarını (JSON) ve .srt / .vtt / .ass altyazıları çevirir."],
-    ['#page-json [data-action="json-run"]', "Nasıl çalışır?", "Anahtarlar, zaman kodları ve biçim etiketleri olduğu gibi kalır, yalnızca metinler çevrilir. Orijinal dosyaya dokunulmaz; çeviri sonuna “_tr” eklenmiş yeni bir dosyaya yazılır."],
+    ['#page-json [data-action="json-run"]', "Nasıl çalışır?", "Anahtarlar, zaman kodları ve biçim etiketleri olduğu gibi kalır, yalnızca metinler çevrilir. Orijinal dosyaya dokunulmaz; çeviri sonuna hedef dilin kodu (“_tr” gibi) eklenmiş yeni bir dosyaya yazılır."],
   ],
   providers: [
-    ["#providerGrid", "Sağlayıcılar", "Sağlayıcılar, çeviriyi yapacak yapay zekâyı seçtiğin yer. Bulut motorları (Gemini, OpenAI, Claude, DeepSeek…) için sağlayıcının sitesinden aldığın API anahtarını buraya yapıştırırsın."],
+    ["#providerGrid", "Çeviri motorları", "Çeviri motorları, çeviriyi yapacak yapay zekâyı seçtiğin yer. Bulut motorları (Gemini, OpenAI, Claude, DeepSeek…) için sağlayıcının sitesinden aldığın API anahtarını buraya yapıştırırsın."],
     ["#providerDetail", "Anahtar ve test", "“Varsayılan yap” seçtiğin motoru bütün çevirilerde kullanır; “Bağlantıyı test et” anahtarın çalışıp çalışmadığını gösterir. Anahtarlar Windows'ta şifreli saklanır."],
     ["#providerGrid", "İpucu", "Ücretsiz başlamak için Gemini'nin ücretsiz anahtarı ya da Yerel Modeller sayfasındaki internetsiz modeller yeterli."],
   ],

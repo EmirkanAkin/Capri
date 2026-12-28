@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import text_discovery as td
+from fileio import atomic_write, atomic_write_text
 from languages import lower, upper
 
 LogFn = Callable[[str], None]
@@ -256,7 +257,7 @@ def set_language(root: Path, lang: str) -> bool:
     if not count:
         new = re.sub(r"(?m)^\[General\]\s*$", f"[General]\nLanguage={lang}", text, count=1)
     if new != text:
-        path.write_bytes(new.encode("utf-8-sig" if enc == "utf-8-sig" else "utf-8"))
+        atomic_write(path, new.encode("utf-8-sig" if enc == "utf-8-sig" else "utf-8"))
     return True
 
 
@@ -276,7 +277,7 @@ def write_pack(pack: Pack, translations: Dict[str, str], target_lang: str, log: 
                 written += 1
             else:
                 lines.append(line)
-        (out_dir / path.name).write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
+        atomic_write_text(out_dir / path.name, "\n".join(lines) + "\n", encoding="utf-8-sig", newline="\r\n")
     if set_language(pack.root, target_lang):
         log(f"XUnity dili {target_lang} yapıldı; çeviri paketi: {len(pack.files)} dosya, {written} satır")
     return written

@@ -43,6 +43,8 @@
   // Python metinleri Türkçe binlik ayırıcıyla gelir ("2.575 satır"): kalıp değişkeni böyle bir sayıysa dilin biçimine
   // çevrilir (2,575). "1.0.5" gibi sürüm numaraları üçlü gruplanmadığı için dokunulmaz.
   function localNumber(v) {
+    if (/^\d+,\d\d$/.test(v))                                  // tutar: "0,12" → "0.12"
+      try { return Number(v.replace(",", ".")).toLocaleString(state.lang, { minimumFractionDigits: 2 }); } catch { return null; }
     if (!/^\d{1,3}(?:\.\d{3})+$/.test(v)) return null;
     try { return Number(v.replace(/\./g, "")).toLocaleString(state.lang); } catch { return null; }
   }

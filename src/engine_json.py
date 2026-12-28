@@ -1,20 +1,14 @@
 """
-Capri — Genel JSON/Dil Dosyası Çeviricisi
-=====================================================
+Capri — Genel JSON dil dosyası çevirici
+=======================================
+Motordan bağımsız: herhangi bir oyunun JSON biçimli dil dosyasını seçilen dile çevirir (uygulamadaki JSON aracı ve komut
+satırı). Düz ve iç içe sözlükler, listeler desteklenir.
 
-Motor bağımsız — herhangi bir oyunun JSON veya metin tabanlı dil
-dosyasını Türkçeye çevirir. Shale Hill Secrets (VNE3), Wolf RPG,
-Tyrano Builder ve diğer özel motorlar için uygundur.
+Hangi değerin metin olduğuna alan adına ("id", "icon" değil; "text", "title" evet), değerin kendisine
+(text_discovery.sentence_score) ve kardeşlerine bakılarak karar verilir: kod adları ve dosya yolları çevrilmez.
 
-Desteklenen JSON yapıları:
-  1. Düz sözlük      : { "anahtar": "değer", ... }
-  2. İç içe sözlük   : { "bölüm": { "0": "metin", "1": "metin" } }
-  3. Karma (otomatik): Yukarıdakilerin karışımı
-
-Komut satırı kullanımı:
-  python engine_json.py --input ui_strings_en.json --output ui_strings_tr.json
-  python engine_json.py --input ch18_strings.json  --output ch18_strings_tr.json --model opus
-  python engine_json.py --input klasor/ --output cikti/ --model nllb
+  python engine_json.py --input ui_en.json --output ui_tr.json
+  python engine_json.py --input klasor/ --output cikti/ --model nllb --target de
 """
 from __future__ import annotations
 
@@ -24,12 +18,11 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 # engine_common bu dosyayla aynı klasörde olmalı
 try:
     from engine_common import (
-        BUILTIN_GLOSSARY,
         Glossary,
         LogFn,
         OllamaTranslationEngine,
@@ -43,18 +36,20 @@ try:
 except ImportError:
     ENGINE_COMMON_AVAILABLE = False
 
+import languages
+import text_discovery
+from fileio import atomic_write_text
+from menu_terms import menu_terms
 from paths import APP_DIR
 DATA_DIR = APP_DIR / "portable_cache"
 
 # JSON dosyalarındaki oyun kontrol kodları (VNE3, TyranoBuilder, Wolf RPG vb.)
 PROTECTED_JSON = re.compile(
     r"("
-    r"\{[A-Za-z_][A-Za-z0-9_]*\}"       # {PlayerName}, {GameVar}
-    r"|\[[A-Za-z_][A-Za-z0-9_]*\]"       # [name], [player]
+    r"\{[A-Za-z_][\w.]*\}|\{\d+(?:[,:][^{}\n]*)?\}"    # {PlayerName}, {0}, {0:0.0}
+    r"|\[/?[A-Za-z_]\w*(?:=[^\]\n]*)?\]"   # [name], [i], [/i], [color=#fff] (aradaki metin çevrilir)
     r"|%[A-Za-z_][A-Za-z0-9_]*%"         # %month%, %day%
     r"|%[sd]"                             # printf %s %d
-    r"|\[i\].*?\[\/i\]"                  # [i]italik[/i]
-    r"|\[b\].*?\[\/b\]"                  # [b]kalın[/b]
     r"|<[^>]{1,40}>"                      # <html_tag>
     r"|\\n|\\t|\\r"                       # kaçış karakterleri
     r"|\\\\n"                             # çift kaçış
@@ -67,80 +62,104 @@ PROTECTED_JSON = re.compile(
 # JSON yapı analizi
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def _is_translatable(value: Any) -> bool:
-    """Bir JSON değerinin çevrilmesi gerekip gerekmediğini belirle."""
-    if not isinstance(value, str):
-        return False
-    text = value.strip()
-    if len(text) < 2:
-        return False
-    # Sadece sayı, URL veya dosya yolu ise atla
-    if re.fullmatch(r"[\d\s\.\,\:\-\/\\%]+", text):
-        return False
-    if text.startswith("http") or text.startswith("www"):
-        return False
-    if re.fullmatch(r"[A-Za-z0-9_\-\.\/\\]+\.[a-z]{2,5}", text):
-        return False
-    # En az bir alfabetik karakter olmalı
-    return bool(re.search(r"[A-Za-z]", text))
+_KEY_PART = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[^\W\d_A-Za-z]+")
+# Alan adının son sözcüğü: metin taşımayan ve taşıyan alanlar ("iconPath" → path, "itemName" → name)
+_CODE_KEYS = frozenset("""id ids uid guid uuid key type kind class path file filename folder src source url href link icon image img
+sprite texture atlas audio sound sfx voice music bgm font color colour shader script func function method event trigger flag
+condition tag tags version lang language locale animation anim scene prefab asset next goto target ref parent layer
+slot format mode state status hash""".split())
+_TEXT_KEYS = frozenset("""text name title label desc description message msg dialogue dialog line content caption subtitle tooltip hint
+button option choice question answer body header summary note help""".split())
+_PLAIN_WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*[.!?…:]*")
 
 
-def collect_strings(obj: Any, path: str = "") -> list[tuple[str, str]]:
-    """
-    JSON nesnesinden çevrilecek (json_path, text) çiftlerini topla.
-    json_path, değerin orijinal konumunu gösterir.
-    """
-    results: list[tuple[str, str]] = []
+def _leaves(obj: Any, path: str = "", key: str = ""):
+    """(yer, alan adı, üst yer, metin): nesnedeki bütün metin değerleri. Liste öğesinin alan adı listeninkidir."""
+    items = obj.items() if isinstance(obj, dict) else enumerate(obj) if isinstance(obj, list) else ()
+    for name, value in items:
+        place = f"{path}[{name}]" if isinstance(obj, list) else f"{path}.{name}" if path else str(name)
+        field = key if isinstance(obj, list) else str(name)
+        if isinstance(value, str):
+            yield place, field, path, value
+        else:
+            yield from _leaves(value, place, field)
 
+
+def field_kind(key: str) -> str:
+    parts = [p.lower() for p in _KEY_PART.findall(key)]
+    last = parts[-1] if parts else ""
+    return "code" if last in _CODE_KEYS else "text" if last in _TEXT_KEYS else ""
+
+
+def _score(text: str, lang: str) -> float:
+    """sentence_score; Japonca / Çince / Korece dosyada tek harfli etiketler ve İngilizce menü yazıları da sayılır."""
+    score = text_discovery.sentence_score(text, lang, PROTECTED_JSON)
+    if lang in text_discovery.CJK_LANGS and score < text_discovery.LABEL:
+        score = max(text_discovery.sentence_score(text, "en", PROTECTED_JSON),
+                    text_discovery.LABEL if text_discovery._CJK.fullmatch(text.strip()) else 0)
+    return score
+
+
+def collect_strings(obj: Any, lang: str = "en") -> list[tuple[str, str]]:
+    """Çevrilecek (yer, metin) çiftleri. lang: dosyanın dili (json_source_sample + languages.spoken)."""
+    return select_strings(_leaves(obj), lang)
+
+
+def select_strings(values: Iterable[tuple[str, str, str, str]], lang: str = "en") -> list[tuple[str, str]]:
+    """(yer, alan adı, üst yer, metin) değerlerinden çevrilecekler: (yer, metin)."""
+    leaves = [(place, key, parent, text, _score(text, lang)) for place, key, parent, text in values if text.strip()]
+    owners: dict[str, set[str]] = {}            # alan adı → geçtiği nesneler: birden çoksa kayıt alanıdır ("rarity")
+    totals: dict[str, list[int]] = {}           # nesne → [değer, metin, metin ya da tek düz sözcük]
+    for _place, key, parent, text, score in leaves:
+        owners.setdefault(key, set()).add(parent)
+        if field_kind(key) != "code":
+            entry = totals.setdefault(parent, [0, 0, 0])
+            entry[0] += 1
+            entry[1] += score >= text_discovery.LABEL
+            entry[2] += score >= text_discovery.LABEL or _plain_word(text)
+    found = []
+    for place, key, parent, text, score in leaves:
+        kind = field_kind(key)
+        if kind == "code":
+            wanted = score >= text_discovery.TEXT and len(text.split()) >= 3        # "event": "You found a sword."
+        elif score >= text_discovery.LABEL:
+            wanted = True
+        else:       # "play", "START": tek başına kod adından ayrılmaz; metin alanındaysa ya da dil tablosundaysa çevrilir
+            count, texts, plain = totals[parent]
+            wanted = _plain_word(text) and (kind == "text" or (len(owners[key]) == 1 and texts > 0 and plain * 2 >= count))
+        if wanted:
+            found.append((place, text))
+    return found
+
+
+def _plain_word(text: str) -> bool:
+    text = text.strip()
+    return len(text) > 1 and bool(_PLAIN_WORD.fullmatch(text)) and not re.search(r"[a-z][A-Z]", text)
+
+
+def json_source_sample(obj: Any) -> list[str]:
+    """Dosyanın dilini tanımak için metin olabilecek değerler (kod adları dilin payını düşürmesin)."""
+    return [text for _place, key, _parent, text in _leaves(obj)
+            if field_kind(key) != "code" and (" " in text.strip() or not text.isascii())]
+
+
+def json_cache_suffix(model: str, target_lang: str) -> str:
+    """Çeviri belleğinin adı: her hedef dilin belleği ayrıdır (Türkçe eski adıyla kalır)."""
+    return f"_json_{model}" + ("" if target_lang == "tr" else f"_{target_lang}")
+
+
+def apply_translations(obj: Any, translations: dict[str, str], only: set[str] | None = None, path: str = "") -> Any:
+    """Çevirileri JSON nesnesine uygular; yapı ve türler aynen kalır. only: çevrilecek yerler (collect_strings): aynı
+    sözcük bir kod alanında da geçiyorsa ("id": "Attack") ona dokunulmaz."""
     if isinstance(obj, dict):
-        for key, value in obj.items():
-            child_path = f"{path}.{key}" if path else key
-            if isinstance(value, str) and _is_translatable(value):
-                results.append((child_path, value))
-            elif isinstance(value, (dict, list)):
-                results.extend(collect_strings(value, child_path))
-
+        pairs = [(key, f"{path}.{key}" if path else str(key), value) for key, value in obj.items()]
     elif isinstance(obj, list):
-        for i, value in enumerate(obj):
-            child_path = f"{path}[{i}]"
-            if isinstance(value, str) and _is_translatable(value):
-                results.append((child_path, value))
-            elif isinstance(value, (dict, list)):
-                results.extend(collect_strings(value, child_path))
-
-    return results
-
-
-def apply_translations(obj: Any, translations: dict[str, str], path: str = "") -> Any:
-    """
-    Çevirileri JSON nesnesi içine uygula.
-    Orijinal yapıyı ve türleri tamamen koru.
-    """
-    if isinstance(obj, dict):
-        result = {}
-        for key, value in obj.items():
-            child_path = f"{path}.{key}" if path else key
-            if isinstance(value, str) and value in translations:
-                result[key] = translations[value]
-            elif isinstance(value, (dict, list)):
-                result[key] = apply_translations(value, translations, child_path)
-            else:
-                result[key] = value
-        return result
-
-    elif isinstance(obj, list):
-        result = []
-        for i, value in enumerate(obj):
-            child_path = f"{path}[{i}]"
-            if isinstance(value, str) and value in translations:
-                result.append(translations[value])
-            elif isinstance(value, (dict, list)):
-                result.append(apply_translations(value, translations, child_path))
-            else:
-                result.append(value)
-        return result
-
-    return obj
+        pairs = [(i, f"{path}[{i}]", value) for i, value in enumerate(obj)]
+    else:
+        return obj
+    done = {key: (translations.get(value, value) if only is None or place in only else value) if isinstance(value, str)
+            else apply_translations(value, translations, only, place) for key, place, value in pairs}
+    return done if isinstance(obj, dict) else list(done.values())
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -156,6 +175,8 @@ def translate_json_file(
     nsfw: bool = False,
     log: LogFn = print,
     progress_cb=None,
+    target_lang: str = "tr",
+    source_lang: str = "auto",
 ) -> dict:
     """
     Tek bir JSON dosyasını çevir.
@@ -168,30 +189,26 @@ def translate_json_file(
     data = json.loads(raw)
 
     # Çevrilecek stringleri topla
-    pairs = collect_strings(data)
+    source_lang = languages.spoken(source_lang, json_source_sample(data), target_lang)
+    pairs = collect_strings(data, source_lang)
     unique_sources = sorted({text for _, text in pairs if text.strip()})
     log(f"Çevrilecek benzersiz metin: {len(unique_sources)}")
 
     if not unique_sources:
         log("Çevrilecek metin bulunamadı, dosya kopyalanıyor.")
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(raw, encoding="utf-8")
+        atomic_write_text(output_path, raw)
         return {"total": 0, "translated": 0, "skipped": 0, "output": output_path}
 
     # Cache
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     cache_key = input_path.resolve()
-    cache_path = cache_file_for(cache_key, DATA_DIR, suffix=f"_json_{model_kind}")
+    cache_path = cache_file_for(cache_key, DATA_DIR, suffix=json_cache_suffix(model_kind, target_lang))
     cache = TranslationCache(cache_path)
     cache.load()
 
     # Sözlük
-    builtin = dict(BUILTIN_GLOSSARY)
-    glossary = Glossary(builtin)
-    if glossary_path and glossary_path.exists():
-        extra = Glossary.from_file(glossary_path)
-        glossary.entries.update(extra.entries)
-    if nsfw:
+    glossary = Glossary.from_file(glossary_path, menu_terms(target_lang))
+    if nsfw and target_lang == "tr":
         nsfw_path = APP_DIR / "data" / "glossary_nsfw.json"
         if nsfw_path.exists():
             nsfw_entries = json.loads(nsfw_path.read_text(encoding="utf-8"))
@@ -210,6 +227,8 @@ def translate_json_file(
             glossary=glossary,
             protected_pattern=PROTECTED_JSON,
             log=log,
+            source_lang=source_lang,
+            target_lang=target_lang,
         )
         translations = engine.translate_batch(
             unique_sources,
@@ -225,6 +244,8 @@ def translate_json_file(
             glossary=glossary,
             protected_pattern=PROTECTED_JSON,
             log=log,
+            source_lang=source_lang,
+            target_lang=target_lang,
         )
         translations = engine.translate_batch(
             unique_sources,
@@ -236,14 +257,10 @@ def translate_json_file(
     log(f"Çeviri tamamlandı: {len(translations)} metin")
 
     # Çevirileri JSON yapısına uygula
-    translated_data = apply_translations(data, translations)
+    translated_data = apply_translations(data, translations, {place for place, _ in pairs})
 
     # Dosyayı kaydet — orijinal biçimlendirmeye mümkün olduğunca yakın
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(
-        json.dumps(translated_data, ensure_ascii=False, indent="\t"),
-        encoding="utf-8",
-    )
+    atomic_write_text(output_path, json.dumps(translated_data, ensure_ascii=False, indent="\t"))
     log(f"Kaydedildi: {output_path}")
 
     translated_count = sum(1 for s in unique_sources if s in translations and translations[s] != s)
@@ -265,6 +282,8 @@ def translate_json_folder(
     glossary_path: Path | None = None,
     nsfw: bool = False,
     log: LogFn = print,
+    target_lang: str = "tr",
+    source_lang: str = "auto",
 ) -> list[dict]:
     """
     Bir klasördeki tüm eşleşen JSON dosyalarını çevir.
@@ -283,6 +302,7 @@ def translate_json_folder(
             result = translate_json_file(
                 f, out, model_kind=model_kind, ollama_model=ollama_model,
                 glossary_path=glossary_path, nsfw=nsfw, log=log,
+                target_lang=target_lang, source_lang=source_lang,
             )
             results.append(result)
         except Exception as e:
@@ -297,7 +317,7 @@ def translate_json_folder(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Herhangi bir oyunun JSON dil dosyasını Türkçeye çevir.",
+        description="Herhangi bir oyunun JSON dil dosyasını seçilen dile çevir (varsayılan Türkçe).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Örnekler:
@@ -323,6 +343,8 @@ def main():
     parser.add_argument("--glossary", "-g", help="Ek sözlük dosyası (.json)")
     parser.add_argument("--nsfw", action="store_true",
                         help="Yetişkin içerik sözlüğünü de kullan (glossary_nsfw.json)")
+    parser.add_argument("--target", "-t", default="tr", help="Hedef dil kodu (varsayılan: tr)")
+    parser.add_argument("--source", "-s", default="auto", help="Kaynak dil kodu (varsayılan: metinden algılanır)")
     parser.add_argument("--pattern", default="*.json",
                         help="Klasör modunda dosya kalıbı (varsayılan: *.json)")
 
@@ -336,6 +358,9 @@ def main():
     output_path = Path(args.output)
     glossary_path = Path(args.glossary) if args.glossary else None
 
+    if args.model == "opus" and args.target != "tr":
+        parser.error("OPUS-MT yalnızca İngilizceden Türkçeye çevirir; başka hedef dil için --model nllb ya da ollama kullan.")
+
     start = time.time()
 
     if input_path.is_dir():
@@ -346,6 +371,8 @@ def main():
             ollama_model=args.ollama_model,
             glossary_path=glossary_path,
             nsfw=args.nsfw,
+            target_lang=args.target,
+            source_lang=args.source,
         )
         total = sum(r.get("total", 0) for r in results)
         translated = sum(r.get("translated", 0) for r in results)
@@ -357,6 +384,8 @@ def main():
             ollama_model=args.ollama_model,
             glossary_path=glossary_path,
             nsfw=args.nsfw,
+            target_lang=args.target,
+            source_lang=args.source,
         )
         print(f"\n✓ Tamamlandı: {result['translated']}/{result['total']} metin | {time.time()-start:.0f}s")
         if "eta_summary" in result:

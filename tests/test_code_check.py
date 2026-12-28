@@ -1,0 +1,97 @@
+"""Otomatik kod denetimi: Python (pyflakes) ve arayüz betikleri (node --check); sürümlerin sabitliği."""
+import ast
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+# Testlerde başka dosyadan alınan fixture'lar "kullanılmıyor" görünür; pyflakes onları tanımaz
+FIXTURE_NOISE = ("UnusedImport", "RedefinedWhileUnused")
+
+
+def _messages(path):
+    pytest.importorskip("pyflakes")
+    from pyflakes import checker
+    source = path.read_text(encoding="utf-8")
+    lines = source.splitlines()
+    found = checker.Checker(ast.parse(source, str(path)), filename=str(path)).messages
+    return [f"{path.name}:{m.lineno} {m.message % m.message_args}" for m in found
+            if "# noqa" not in lines[m.lineno - 1]
+            and not (path.parent.name == "tests" and type(m).__name__ in FIXTURE_NOISE)]
+
+
+def test_python_sources_have_no_unused_or_undefined_names():
+    files = [*(ROOT / "src").rglob("*.py"), *(ROOT / "tests").glob("*.py"), *(ROOT / "bench").glob("*.py"),
+             ROOT / "build_exe.py", ROOT / "Capri.pyw"]
+    assert len(files) > 100
+    assert [line for path in files for line in _messages(path)] == []
+
+
+def test_interface_scripts_parse():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node kurulu değil")
+    scripts = sorted((ROOT / "web").rglob("*.js"))
+    assert scripts
+    for path in scripts:
+        done = subprocess.run([node, "--check", str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        assert done.returncode == 0, done.stderr
+
+
+def _direct(name):
+    text = (ROOT / name).read_text(encoding="utf-8")
+    return [line.strip() for line in text.splitlines() if line.strip() and not line.startswith(("#", "-r"))]
+
+
+def test_every_library_is_pinned_with_its_hash():
+    import build_exe
+    locked = build_exe.locked_versions()
+    for name in ("requirements-core.txt", "requirements-dev.txt"):
+        for line in _direct(name):
+            package, version = line.split("==")
+            assert locked[build_exe._package(package)] == version, f"{line}: python build_exe.py --lock"
+    rows = [line for line in build_exe.LOCK.read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
+    assert len(rows) == len(locked) and all(re.search(r" --hash=sha256:[0-9a-f]{64}$", line) for line in rows)
+    for path in ROOT.glob("requirements*.txt"):       # pip, Türkçe Windows'ta satırı görmezse dosyayı cp1254 sanıyor
+        assert path.read_text(encoding="utf-8").startswith("# -*- coding: utf-8 -*-"), path.name
+
+
+def test_local_model_versions_match_what_the_app_installs():
+    import gpu_runtime
+    wanted = {name: version for name, version, _module in gpu_runtime.PACKAGES}
+    pinned = dict(line.split("==") for line in _direct("requirements.txt") if "==" in line)
+    assert pinned["transformers"] == wanted["transformers"] and pinned["sentencepiece"] == wanted["sentencepiece"]
+    assert pinned["huggingface_hub"] == wanted["huggingface-hub"]
+    assert "numpy==" + wanted["numpy"] in _direct("requirements-core.txt")
+
+
+def test_workflows_use_fixed_tools():
+    for path in (ROOT / ".github" / "workflows").glob("*.yml"):
+        text = path.read_text(encoding="utf-8")
+        used = re.findall(r"uses: (\S+)", text)
+        assert used and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", item) for item in used), path.name
+        installs = re.findall(r"pip install (.+)", text)
+        assert installs and all(line.startswith("--require-hashes -r requirements-lock.txt") for line in installs), path.name
+
+
+def test_build_stops_when_a_library_differs(monkeypatch):
+    import build_exe
+    have = dict(build_exe.locked_versions())
+    monkeypatch.setattr(build_exe, "installed_versions", lambda: have)
+    build_exe.check_environment()
+    have["pillow"] = "13.0.0"
+    with pytest.raises(SystemExit, match="pillow 13.0.0"):
+        build_exe.check_environment()
+
+
+def test_exe_carries_name_and_version():
+    pytest.importorskip("PyInstaller")
+    import build_exe
+    from PyInstaller.utils.win32 import versioninfo
+    info = eval(build_exe.version_resource("1.2.3"), vars(versioninfo))      # noqa: S307 — kendi ürettiğimiz metin
+    text = str(info)
+    assert "Capri.exe" in text and "'ProductVersion', '1.2.3'" in text and info.ffi.fileVersionMS == (1 << 16 | 2)
+    assert "KALDIRMA" in build_exe.README and "Kimlik Bilgisi" in build_exe.README

@@ -5,6 +5,9 @@ import os
 import pytest
 
 import app_modern
+import app_settings
+import game_detect
+import project_store
 from test_app import make_bridge, make_rpgmaker_game
 
 
@@ -43,19 +46,19 @@ def test_ui_text_rule_shares_only_short_interface_strings():
     ok = ["Save", "Load Game", "Start Day", "Options", "Back", "Rock & Roll"]
     bad = ["Thanks.", "save", "I'm sorry for being such a pervert", "Day {0}", "[mc]", "Hello there friend now",
            " Save", "Ok?", "x"]
-    assert all(app_modern.is_ui_text(s) for s in ok)
-    assert not any(app_modern.is_ui_text(s) for s in bad)
+    assert all(game_detect.is_ui_text(s) for s in ok)
+    assert not any(game_detect.is_ui_text(s) for s in bad)
 
 
 def test_translation_memory_is_shared_between_games(tmp_path, monkeypatch):
     bridge = make_bridge(tmp_path, monkeypatch)
     first = tmp_path / "first.json"
-    app_modern._write_json(first, {"Save": "Kaydet", "Load Game": "Oyun Yükle", "Thanks.": "Sağ ol.", "Back": "Back"})
+    project_store.write_json(first, {"Save": "Kaydet", "Load Game": "Oyun Yükle", "Thanks.": "Sağ ol.", "Back": "Back"})
     assert bridge._learn_memory(first) == 2, "çevrilmemiş (aynı kalan) ve cümleler belleğe girmez"
     second = tmp_path / "second.json"
-    app_modern._write_json(second, {"Save": "Kayıt"})
+    project_store.write_json(second, {"Save": "Kayıt"})
     assert bridge._seed_memory(second) == 1
-    assert app_modern._read_json(second, {}) == {"Save": "Kayıt", "Load Game": "Oyun Yükle"}, "oyunun kendi çevirisi ezilmez"
+    assert project_store.read_json(second, {}) == {"Save": "Kayıt", "Load Game": "Oyun Yükle"}, "oyunun kendi çevirisi ezilmez"
     bridge._settings["target"] = "de"
     assert bridge._seed_memory(tmp_path / "third.json") == 0, "bellek hedef dile göre ayrı"
     bridge._settings["memory"] = False
@@ -68,14 +71,14 @@ def test_scan_estimates_unity_and_unreal_lines(tmp_path, monkeypatch):
     item = lambda text: type("T", (), {"original": text})()   # noqa: E731
     monkeypatch.setattr(engine_unity, "detect_unity_game", lambda root: object())
     monkeypatch.setattr(engine_unity, "extract_texts_unity", lambda info, log=None: [item("Save"), item("Save"), item("Load")])
-    assert app_modern.quick_line_count({"path": str(tmp_path), "engine": "unity"}) == 2
+    assert game_detect.quick_line_count({"path": str(tmp_path), "engine": "unity"}) == 2
     packed = type("U", (), {"locres_files": []})()
     monkeypatch.setattr(engine_unreal, "detect_unreal_game", lambda root: packed)
-    assert app_modern.quick_line_count({"path": str(tmp_path), "engine": "unreal"}) is None, "paketli: analizde sayılır"
+    assert game_detect.quick_line_count({"path": str(tmp_path), "engine": "unreal"}) is None, "paketli: analizde sayılır"
     loose = type("U", (), {"locres_files": [tmp_path / "Game.locres"]})()
     monkeypatch.setattr(engine_unreal, "detect_unreal_game", lambda root: loose)
     monkeypatch.setattr(engine_unreal, "extract_texts_unreal", lambda info, log=None: [item("Quit"), item(" ")])
-    assert app_modern.quick_line_count({"path": str(tmp_path), "engine": "unreal"}) == 1
+    assert game_detect.quick_line_count({"path": str(tmp_path), "engine": "unreal"}) == 1
 
 
 def _patch(tmp_path, engine, translations, name="p.capripatch"):
@@ -101,7 +104,7 @@ def test_imported_patch_cannot_inject_tags_code_or_links(tmp_path, monkeypatch):
         "Hi.": "x" * 500,                                                # anlamsız uzunluk
     })
     assert bridge._apply_patch_file(patch) is True
-    cache = app_modern._read_json(bridge._cache_path(), {})
+    cache = project_store.read_json(bridge._cache_path(), {})
     assert cache == {"New Game": "Yeni Oyun", "Hello \\C[3]friend\\C[0]!": "Merhaba \\C[3]dostum\\C[0]!"}
     warn = [e[1] for e in bridge._ui.events if e[0] == "notify" and "alınmadı" in e[1]["title"]]
     assert warn and warn[0]["title"].startswith("5 satır")
@@ -168,7 +171,7 @@ def test_ui_dictionary_is_generated_once_and_falls_back_safely(tmp_path):
 
 def test_switching_ui_language_also_switches_target(tmp_path, monkeypatch):
     bridge = make_bridge(tmp_path, monkeypatch)
-    monkeypatch.setattr(app_modern, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(project_store, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(bridge, "_ui_translator", lambda code: (lambda lines: {l: "NL " + l for l in lines}))
     res = bridge.set_ui_language("de_DE")
     assert res["ok"] and res["language"] == "de" and res["target_changed"]
@@ -178,7 +181,7 @@ def test_switching_ui_language_also_switches_target(tmp_path, monkeypatch):
     assert res["ok"] and res["dict"]["Kapat"] == "NL Close", "hazır gelmeyen dil bulutla üretilir"
     bridge._settings["target"] = "de"
     res = bridge.set_ui_language("en")
-    assert res["dict"]["Kapat"] == "Close" and bridge._settings["target"] == "de", "İngilizce hedef listesinde yok: değişmez"
+    assert res["dict"]["Kapat"] == "Close" and bridge._settings["target"] == "de", "İngilizce arayüzü başkaları da kullanır: hedef değişmez"
     monkeypatch.setattr(bridge, "_ui_translator", lambda code: None)
     res = bridge.set_ui_language("ja")
     assert not res["ok"] and "anahtar" in res["error"] and res["dict"]["Kapat"] == "Close", "anahtar yoksa İngilizce"
@@ -188,11 +191,11 @@ def test_switching_ui_language_also_switches_target(tmp_path, monkeypatch):
 def test_first_run_follows_windows_language_but_existing_users_stay_turkish(tmp_path, monkeypatch):
     import i18n
     monkeypatch.setattr(i18n, "system_language", lambda: "de")
-    monkeypatch.setattr(app_modern, "SETTINGS_FILE", tmp_path / "yok.json")
+    monkeypatch.setattr(app_settings, "SETTINGS_FILE", tmp_path / "yok.json")
     fresh = app_modern.load_settings()
     assert fresh["ui_language"] == "de" and fresh["target"] == "de"
     existing = tmp_path / "settings.json"
     existing.write_text(json.dumps({"target": "tr", "model": "gemini"}), encoding="utf-8")
-    monkeypatch.setattr(app_modern, "SETTINGS_FILE", existing)
+    monkeypatch.setattr(app_settings, "SETTINGS_FILE", existing)
     old = app_modern.load_settings()
     assert old["ui_language"] == "tr" and old["target"] == "tr"

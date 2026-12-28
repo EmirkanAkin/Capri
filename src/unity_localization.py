@@ -11,8 +11,8 @@ Capri — Unity Localization paketi (com.unity.localization) dize tabloları
 2. **Addressables paketleri**: ``StreamingAssets/aa/<platform>/localization-string-tables-*.bundle``. StringTable
    bileşenlerindeki (m_TableData[i].m_Localized) kaynak dil metinleri yerinde çevrilir; oyunda dil olarak kaynak dil
    (çoğunlukla English) seçilince Türkçe görünür. Addressables yerel paketleri katalogdaki CRC ile doğrulayabildiği
-   için değiştirilen paketin katalog.json'daki m_Crc değeri 0 yapılır (aynı uzunlukta, JSON geçerli kalır). CRC
-   güvenle kapatılamazsa (ikili catalog.bin, eşleşmeyen paket adı) ya da bileşen birebir okunamazsa dosyalara
+   için değiştirilen paketin katalogdaki CRC değeri 0 yapılır (catalog.json'da m_Crc aynı uzunlukta, catalog.bin'de
+   unity_catalog ile dört bayt). CRC güvenle kapatılamazsa (tanınmayan katalog, eşleşmeyen paket adı) ya da bileşen birebir okunamazsa dosyalara
    dokunulmaz. Paket kaydedildikten sonra yeniden okunup yeni değerler denetlenir.
 """
 from __future__ import annotations
@@ -23,6 +23,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+
+import unity_catalog
+import untranslated
 
 LogFn = Callable[[str], None]
 DATA_DIR_NAME = "LocalizationTables"
@@ -103,6 +106,7 @@ def file_tables(info: Any, source: str = "en", log: LogFn = print) -> List[FileT
         src.value_field = _value_field(src, [t for t in group if t is not src])
         if not src.value_field:
             log(f"Unity Localization: {src.path.name} girdi biçimi tanınmadı (atlandı)")
+            untranslated.note(untranslated.FORMAT, src.path.name)
             continue
         out.append(src)
     return out
@@ -141,11 +145,32 @@ def bundles(info: Any) -> List[Path]:
 
 def catalog_path(info: Any) -> Optional[Path]:
     base = Path(getattr(info, "streaming_assets_dir", "") or "") / "aa"
-    for name in ("catalog.json",):
-        if (base / name).is_file():
-            return base / name
-    found = sorted(base.glob("catalog*.json")) if base.is_dir() else []
+    if not base.is_dir():
+        return None
+    text, binary = (base / "catalog.json").is_file(), (base / "catalog.bin").is_file()
+    if text and binary:
+        # Oyunun hangisini okuduğunu ayar dosyası söyler. Yanlışı değiştirmek değişen paketi açılmaz yapardı.
+        try:
+            settings = (base / "settings.json").read_text(encoding="utf-8-sig")
+        except (OSError, ValueError):
+            return None
+        text, binary = "catalog.json" in settings, "catalog.bin" in settings
+        if text == binary:
+            return None
+    if text or binary:
+        return base / ("catalog.json" if text else "catalog.bin")
+    found = sorted(base.glob("catalog*.json")) or sorted(base.glob("catalog*.bin"))
     return found[0] if found else None
+
+
+def disable_crcs(data: bytes, bundle_names: Iterable[str]) -> Tuple[bytes, List[str]]:
+    """Katalogda (JSON ya da ikili) verilen paketlerin CRC denetimini kapatır: (yeni içerik, bulunan paketler).
+    Tanınmayan katalogda ValueError yükselir."""
+    if unity_catalog.is_binary(data):
+        return unity_catalog.zero_crcs(data, bundle_names)
+    text = data.decode("utf-8")
+    new, found = zero_crcs(text, bundle_names)
+    return (data if new == text else new.encode("utf-8")), found
 
 
 @dataclass
@@ -171,6 +196,7 @@ def scan_bundles(info: Any, source: str = "en", log: LogFn = print) -> List[Bund
             env = UnityPy.load(path.read_bytes())
         except Exception as exc:
             log(f"Unity Localization paketi okunamadı: {path.name}: {exc}")
+            untranslated.note(untranslated.FORMAT, path.name)
             continue
         found: Dict[str, List[BundleEntry]] = {}
         for obj in env.objects:
@@ -272,11 +298,14 @@ def write_bundles(info: Any, translations: Dict[str, str], entries: List[BundleE
         return 0
     catalog = catalog_path(info)
     if catalog is None:
-        log("Unity Localization: Addressables kataloğu (catalog.json) bulunamadı; ikili katalogda CRC kapatılamadığı "
-            "için paketlere dokunulmadı.")
+        log("Unity Localization: Addressables kataloğu bulunamadı; paketlere dokunulmadı.")
         return 0
-    catalog_text = catalog.read_text(encoding="utf-8")
-    new_catalog, matched = zero_crcs(catalog_text, [_bundle_key(p) for p in by_bundle])
+    old_catalog = catalog.read_bytes()
+    try:
+        new_catalog, matched = disable_crcs(old_catalog, [_bundle_key(p) for p in by_bundle])
+    except ValueError as exc:
+        log(f"Unity Localization: {catalog.name} tanınmadı ({exc}); paketlere dokunulmadı.")
+        return 0
     missing = [p.name for p in by_bundle if not any(_bundle_key(p).startswith(m) or m.startswith(_bundle_key(p)) for m in matched)]
     if missing:
         log(f"Unity Localization: katalogda paket kaydı bulunamadı ({missing[0]}); paketlere dokunulmadı.")
@@ -321,14 +350,16 @@ def write_bundles(info: Any, translations: Dict[str, str], entries: List[BundleE
         outputs[path] = data
     if not outputs:
         return 0
+    # Önce katalog: CRC denetimi kapalı katalog eski paketi de açar, ama denetimi açık katalog değişmiş paketi açmaz.
+    # Ters sırada yarıda kesilseydi oyun metin tablolarını yükleyemezdi.
+    if new_catalog != old_catalog:
+        atomic_write(catalog, new_catalog)
+        log("Unity Localization: değişen paketlerin katalog CRC denetimi kapatıldı")
     for path, data in outputs.items():
         write(path, data)
-    if new_catalog != catalog_text:
-        atomic_write(catalog, new_catalog.encode("utf-8"))
-        log("Unity Localization: değişen paketlerin katalog CRC denetimi kapatıldı")
     log(f"Unity Localization: {written} metin {len(outputs)} pakete yazıldı")
     return written
 
 
 __all__ = ["data_files", "file_tables", "write_file_table", "file_target_path", "bundles", "scan_bundles",
-           "write_bundles", "zero_crcs", "catalog_path", "unity_locale"]
+           "write_bundles", "zero_crcs", "disable_crcs", "catalog_path", "unity_locale"]

@@ -1,5 +1,239 @@
 # Capri — Değişim Günlüğü
 
+## [1.2.0] - 2026-12-28
+### Bulut motorları
+- **Claude, OpenAI ve DeepSeek yeni modellerle çalışıyor.** Önceden seçili gelen modeller kapandı ya da kapanmak üzere.
+  Yeni varsayılanlar: `claude-haiku-5-5`, `gpt-6-luna`, `deepseek-flash`. Ayarlarda kalmış eski bir ad, kapandığı gün
+  kendiliğinden yenisiyle değişiyor.
+- **Model kapanmadan önce haber veriliyor.** Seçili modelin kapanmasına 30 gün kala Çeviri motorları sayfasında ve çeviri
+  başlarken uyarı çıkıyor.
+- **Her modele yalnızca kabul ettiği ayarlar gidiyor.** Yeni modeller sıcaklık ayarını reddediyor ve yanıta düşünme
+  bölümüyle başlıyor; ikisi de çeviriyi durduruyordu. Tanınmayan bir ayar reddedilirse istek ayarsız yineleniyor.
+- **Hatalı anahtarda ya da biten bakiyede çeviri hemen duruyor.** Eskiden kalan bütün paketler tek tek deneniyordu; artık
+  yalnızca o an yolda olan en çok 3 istek gidiyor. Çevrilen kısım kaydediliyor, bildirim nedeni açıkça söylüyor
+  (anahtar, bakiye, kota ya da model).
+- **Sağlayıcının istediği bekleme süresine uyuluyor.** Hız sınırında yanıttaki süre kadar bekleniyor; "Durdur" bu
+  sırada da çalışıyor.
+- **Gemini: "limit: 200" yanıtı günlük kota sanılmıyor.** Dakikalık sınıra takılan model çevirinin sonuna
+  kadar bırakılıyordu. Ücretsiz katmanda hiç açık olmayan model ("limit: 0") ise boşuna beklenmeden atlanıyor.
+- **Bütün motorlar çeviri ekranındaki listede.** DeepSeek, Mistral, Grok gibi ek sağlayıcılar yalnızca Çeviri motorları
+  sayfasından seçilebiliyordu.
+- **Maliyet tahmini** DeepSeek ve Gemini'yi de kapsıyor, fiyatlar güncel.
+
+### Model, maliyet ve hız
+- **Yarı fiyatına çeviri.** Gemini, OpenAI ve Claude'da satırlar tek seferde gönderilebiliyor. Önce normal ve yarı fiyat
+  yan yana gösterilip onay isteniyor. Yanıt çoğunlukla bir saatte, en geç 24 saatte geliyor; bu sırada Capri
+  kapatılabiliyor. Gelmeyen satırlar sorulmadan normal fiyatla çevrilmiyor. Gemini'de faturalandırması açık anahtar gerekiyor.
+- **İki yeni yerel model: Hy-MT3 7B ve 1.8B.** 7B, ölçülen yerel modellerin en iyisi: genel puanda en iyi ücretsiz bulut
+  modeline yetişiyor, deyimlerde onun gerisinde. 8 GB ve üstü ekran kartlarına öneriliyor. 1.8B zayıf bilgisayarların
+  yeni önerisi. Hy-MT2 1.8B yalnızca indirilmişse listede kalıyor.
+- **Hy-MT2 1.8B: modele verilen talimat çeviriye karışmıyor.** Renk ya da değişken kodu olan satırların başına "Çeviride
+  aynı sayıda ayırıcı işareti korumanız gerekir…" gibi bir cümle yazılabiliyordu. Bellekte kalmış bu satırlar sonraki
+  çeviride yenileniyor.
+- **Önerilen yerel model, belleğe sığanların en iyisi.** Eskiden 10 GB ve üstü kartlara her zaman büyük modeller
+  öneriliyordu; ölçümde orta boy Hy-MT3 7B onları geçti.
+- **Gemini'nin model sırası ölçüme göre yenilendi.** 3.1 Flash-Lite önde. 7 Mayıs 2027'de kapanınca sıra kendiliğinden
+  3.5 Flash-Lite'a geçiyor. Kapanmış modeller hiç denenmiyor.
+- **Oyunun ilk analizi daha kısa sürüyor.** Resimlerde yazı arama dört koldan yapılıyor; ölçülen iki oyunda analiz
+  4,9 saniyeden 1,6'ya ve 3,8 saniyeden 1,7'ye indi.
+- **Capri açıkken daha az bellek tutuyor** (yaklaşık 720 → 635 MB). Ekran çevirisinin gizli pencereleri
+  artık özellik ilk kullanıldığında hazırlanıyor.
+- **Unity oyunlarında metinler daha hızlı bulunuyor** (ölçülen oyunda 17,6 → 11,1 saniye, bulunan metinler aynı).
+- **Modelin tırnağını unuttuğu satır artık kayıp sayılmıyor.** Paketin o satırı boşuna yeniden isteniyordu.
+- **RPG Maker: "15%" → "%15" çevirisi reddedilmiyor.** Yüzde işareti oyun kodu sanılıyordu.
+
+### Tutarlı ve bağlama uygun çeviri
+- **Yeni sürüm başka klasörde olsa da eski çeviri kullanılıyor.** Capri oyunu diyaloglarından tanıyor ve çeviriyi alıp
+  almamayı soruyor. Değişmeyen satırlar için istek gitmiyor; onaylar ve oyuna özel sözlük de geliyor. Çeviri kuyruğunda
+  sorulmadan alınıyor.
+- **Model satırın çevresini de görüyor.** Her pakete yalnızca o pakette geçen terimler ve karakterler, satırı kimin
+  söylediği, kısa sözcüğün yeri (menü, seçenek, eşya) ve önceki / sonraki satırlar ekleniyor. Eskiden sözlüğün ilk 80
+  terimi, pakette geçse de geçmese de her isteğe yazılıyor, kalanı hiç gitmiyordu.
+- **Satırlar kaymıyor.** Bütün sohbet modellerinde satırlar numarayla gidip numarayla eşleniyor; model bir satırı
+  atlarsa yalnızca o satır yeniden isteniyor.
+- **Karakter ve terim önerisi.** Çeviriden önce tek istekle karakterlerin cinsiyeti, konuşma biçimi ve oyuna özel
+  adların karşılıkları öneriliyor. Öneriler Sözlük sayfasında bekliyor; onaylanmadan çeviriye girmiyor.
+- **Karakter kartları.** Sözlük sayfasında karakterin cinsiyeti ve kısa bir not yazılabiliyor; karakterin geçtiği
+  paketlere ekleniyor.
+- **Editör sorunları türüne göre ayırıyor:** çevrilmedi, etiket farklı, terim yok, sayı farklı, cümle sonu farklı, çok
+  uzun, kutuya sığmayabilir. Her tür ayrı süzülüp ayrı düzelttirilebiliyor.
+- **Satır onaylama** (Ctrl+Enter). Onaylı satır işaretlenmiyor ve sonraki çeviride değişmiyor. Elle düzeltilen satır
+  kendiliğinden onaylanıyor.
+- **Editör oyunun sırasını izliyor,** konuşanı ve seçili satırın önceki / sonraki cümlesini gösteriyor.
+- **Maliyet tahmini gerçeğe daha yakın.** Her isteğe eklenen talimat ve satır numaraları eksik sayılıyordu; tahmin
+  gidenin yaklaşık yarısını gösteriyordu.
+
+### Arada İngilizce kalmasın
+- **RPG Maker: "this.", "return" ya da "new" geçen konuşmalar da çevriliyor.** Eklenti metinlerinde bu sözcükler program
+  kodu sanılıyordu; "Y-Yeah…" gibi kısa konuşmalar da atlanıyordu.
+- **Tek sözcükler ve kısa cümleler de çevriliyor.** "Kitchen", "Right!", "Several hours later…" gibi satırlar ad sanılıp
+  modele hiç gönderilmiyor ya da aynen döndüğünde çevrilmiş sayılıyordu. Capri artık oyunun kendi çevirilerine bakıyor:
+  sözcük cümlelerde hep aynen kalıyorsa addır, çevrilmişse sıradan bir sözcüktür. Eski çevirilerde kalan bu satırlar
+  sonraki çeviride kendiliğinden yenileniyor; bir kez daha sorulup aynen gelen satır yeniden sorulmuyor.
+- **Başka dilde kalmış satırlar** (İngilizce oyundaki Rusça, Yunanca, Arapça satırlar) da yeniden isteniyor.
+- **Almanca, Fransızca… çevirilerde Türkçe menü sözcüğü çıkmıyor.** Hazır Türkçe sözlük her hedef dilde kullanılıyordu.
+  Belleğe yazılmış olanlar ilk çeviride silinip doğru dilde yeniden çevriliyor.
+- **Benzer satırın çevirisi kendiliğinden yazılmıyor** (OPUS-MT, NLLB). "Let's go left" satırına "Let's go right" satırının
+  çevirisi konabiliyordu. Benzer satır artık Editör'deki "Karşılaştır" kutusunda öneri olarak görünüyor.
+- **Ollama: satırlar kaymıyor.** Model bir satırı atlayınca sonraki bütün çeviriler yanlış satıra yazılıyordu; artık
+  numarayla eşleniyor. Boş, etiketi bozuk ya da İngilizce dönen satır tek başına yeniden isteniyor, olmazsa çevrilemedi
+  diye bildiriliyor. İstem de seçilen hedef dilde.
+- **JSON aracı kod adlarına dokunmuyor.** Alan adına ve değere bakılıyor: "id", "icon", dosya yolu çevrilmiyor. Rusça,
+  Japonca dosyalar okunuyor, `[i]…[/i]` arasındaki metin çevriliyor, her hedef dilin belleği ve çıktı adı ayrı.
+- **Unity: renkli ve boyutlu yazılar çevriliyor.** `<color>…</color>` arasındaki sözcükler İngilizce kalıyordu.
+- **Oyunun dili metinden algılanıyor.** 16 dil tanınıyor, analizin teknik ayrıntılarında yazıyor. Kaynak dil
+  "Otomatik" ya da İngilizce seçiliyken modele gerçek dil bildiriliyor; elle seçilen başka bir dil geçerli kalıyor.
+
+### Daha çok oyun, dürüst sonuç
+- **RPG Maker 2000 ve 2003 oyunları çevriliyor.** Diyaloglar, seçenekler ve veritabanı. Satırlar pencereye göre bölünüyor;
+  sığmayan mesaj yeni pencerede sürüyor. Metin dışındaki her bayt aynı kalıyor.
+- **"Çevrilemeyenler" bölümü.** Analiz sonucu artık neyin çevrilemediğini de yazıyor: şifreli dosyalar, okunamayan
+  biçimler, resimlerin içindeki yazılar, okunmayan yerdeki cümleler. Yanında ekran çevirisine geçen bir düğme var.
+- **Unity: oyunun yanındaki JSON, CSV ve XML dosyaları çevriliyor** (StreamingAssets). Yalnızca metin değişiyor; dosyanın
+  geri kalanı bayt bayt aynı kalıyor.
+- **Unity: ikili kataloglu oyunlarda paketler yerinde yazılıyor.** Yeni Unity oyunlarında katalog `catalog.bin` oluyor;
+  Capri bu oyunlarda dil paketlerine hiç dokunamıyordu. Denenen oyunda 7.133 metin bu yüzden dışarıda kalıyordu.
+- **Godot: diyalog eklentileri ve kaynak dosyaları.** `.tres`, `.res`, Dialogic, Dialogue Manager, Ink ve paketteki
+  CSV / JSON dosyaları.
+- **Unreal: motorun kendi metinleri oyun metni sanılmıyor.** Dil dosyası olmayan oyunda Capri, Unreal editörünün on
+  binlerce metnini çevirmeye kalkıyordu; oyunda hiçbir şey değişmiyordu. Artık böyle bir oyunda metinlerin neden
+  çevrilemediği yazıyor ve ekran çevirisi öneriliyor.
+- **Oyun açıldıktan sonra çıkan hatalar bütün motorlarda okunuyor.** Eskiden yalnızca Ren'Py'deydi. Unity, Godot, Unreal ve
+  KiriKiri günlüğünde çeviriyle ilgili olabilecek bir hata varsa Capri bildiriyor.
+- **"Emma:" gibi konuşan satırı mesajla birleşmiyor** (RPG Maker). Uzun mesaj yeniden bölünürken ad metne karışabiliyordu.
+
+### Çeviri kalitesi
+- **Aralarda çevrilmeden kalan cümleler yakalanıyor.** Model satırı aynen geri verdiğinde, içinde az sayıda belirgin
+  İngilizce sözcük varsa ("good for a nap…!") satır çevrilmiş sayılıyordu. Artık başka modelle yeniden isteniyor; yine
+  gelmezse inceleme listesine düşüyor. Eski önbellekteki bu tür satırlar sonraki çeviride kendiliğinden yenileniyor.
+- **Unity ve Unreal: Japonca, Çince, Korece ve Rusça satırlar çevriliyor.** Latin harfi içermeyen satırlar modele hiç
+  gönderilmeden "çevrildi" diye kaydediliyordu (yalnızca Japonca senaryosu olan oyunların bütün diyalogları). Kaynak dil
+  ayarı yanlışsa modele oyunun gerçek dili bildiriliyor; OPUS-MT seçiliyse çeviri başlamadan uyarılıyor.
+- **Unity ve Unreal: önbellekteki bozuk ya da çevrilmemiş eski satırlar** diğer motorlardaki gibi yenileniyor.
+- **RPG Maker: koşullu seçenekler tam çevriliyor.** "if(s[66])Acquire Locksmith" gibi seçeneklerde koşul metne bitişik
+  olduğu için ilk sözcük İngilizce kalıyordu. Koşul modele gitmiyor, oyuna aynen geri yazılıyor.
+- **"İncelenmelileri düzelt" doğru çevirileri geri çevirmiyor.** Hiç çevrilmemiş kısa satırlarda ("Quit" → "Çıkış") gelen
+  düzeltmelerin dörtte birinden fazlası, "eskisinden daha az İngilizce değil" diye eleniyordu; Türkçedeki "her" ve "can"
+  da İngilizce sayılıyordu. Yanıt gelmeyen satırlar küçük paketlerle bir kez daha isteniyor, düzelmeyenlerin nedeni
+  günlüğe ve bildirime yazılıyor. Çeviri sonrası kalite editörü de aynı kuralı kullanıyor.
+- **Gemini kotası boşa gitmiyor.** Kalite editörü ve "İncelenmelileri düzelt" yanıt 2,5 saniyede gelmeyince aynı isteği
+  ikinci ve üçüncü modele de gönderiyordu; uzun istekte artık 25 saniye bekleniyor. Google'ın kaldırdığı modeller (HTTP 404)
+  bir hafta atlanıyor. Bir anahtarın kotası dolunca sıradaki anahtara geçiliyor (eskiden yalnızca ilki kullanılıyordu).
+- **Zaten Türkçe olan satırlar gönderilmiyor.** Kısmen çevrilmiş oyunlarda bu satırlar da modele gidip kotayı harcıyordu
+  (ölçülen bir oyunda isteklerin üçte biri). Artık olduğu gibi kalıyorlar ve editörde "Çevrilmedi" görünmüyorlar.
+- **Kalite editörü aynı satırı iki kez sormuyor.** Ren'Py dışındaki motorlarda modelin bakıp değiştirmediği satırlar her
+  çalıştırmada yeniden gönderiliyordu.
+- **Yarıda durdurulan düzeltme işi kaybolmuyor.** Kalite editörü ya da "İncelenmelileri düzelt" durdurulursa o ana kadar
+  gelen düzeltmeler kaydediliyor.
+- **Ren'Py: filtreye takılan tek satır kalite editöründe bütün paketi düşürmüyor.** Yanıt gelmeyen satırlar küçük
+  paketlerle bir kez daha isteniyor.
+- **Kalite editörü yalnızca gerçekten sorunlu satırları gönderiyor.** Kısa sözcükler ("On" → "Açık"), Japoncadan çeviriler,
+  adlar, inlemeler ve zaten Türkçe satırlar yalnızca boyu değiştiği ya da aynı kaldığı için seçiliyordu.
+- **"… cümle kaynak dilde kaldı" uyarısı yanlış alarm vermiyor.** Türkçeye özgü harf içermeyen çeviriler ("Hey, banyo vakti
+  geldi.") İngilizce sanılıp uyarıda sayılıyordu; artık yalnızca gerçekten çevrilmemiş cümleler bildiriliyor.
+- Yalnızca eki bozuk olan eski çeviri, yenisi alınamazsa korunuyor (satır İngilizceye dönmüyor).
+- Süre ve satır tahmini, önbellekte kaynak dilde kalmış satırları da sayıyor.
+
+### Oyunun ve emeğin güvenliği
+- **RPG Maker MZ: çeviriden sonra "SyntaxError … in JSON" hatası çıkmıyor.** Konuşmalarını eklenti komutlarında tutan
+  oyunlarda (ör. VisuStella pencereleri) metin, saklandığı JSON paketiyle birlikte modele gidiyordu. Kaçış işareti bozulan
+  satır oyunu durduruyor, kodu tutmayan satırlar İngilizce kalıyordu. Artık yalnızca yazının kendisi gidiyor ve oyuna
+  geçerli biçimde geri konuyor. Bozulan oyun "Baştan çevir" ile düzeliyor; sağlam eski çeviriler yeniden istenmiyor.
+- **Aynı koruma bütün motorlarda var.** Unity, Unreal, Godot ve öteki oyunlarda da bir metnin içinde saklanan JSON
+  modele paketiyle gitmiyor. Biçimi bozulmuş bir çeviri modelden, eski bellekten, Editör'den ya da paylaşılan yamadan
+  gelse de oyuna yazılmıyor.
+- **Elektrik kesilse de oyun bozulmuyor.** Şifreli RPG Maker ve WOLF arşivini açma, BepInEx kurma ve Ren'Py hazırlığı
+  artık ne yapacağını işe başlamadan yazıyor. İş yarıda kalırsa oyun Capri'de yeniden açılınca dosyalar önceki hâline
+  dönüyor ve bildirim çıkıyor. Ren'Py'de "Önceki işlemden kalan arşiv yedeği var" diyerek duran oyunlar da onarılıyor.
+- **Yarıda kalan çeviride boş satır görünmüyor.** Ren'Py'de henüz çevrilmemiş satırlar baştan kaynağıyla yazılıyor.
+- **BepInEx yeniden kurulunca oyunun özgün dosyaları unutulmuyor.** İkinci kurulum ilk kurulumun kaydını siliyordu;
+  kaldırınca oyunun kendi dosyası yerine Capri'nin dosyası geri geliyordu.
+- **Yazılamayan dosyalar açıkça söyleniyor.** RPG Maker ve Unreal oyunlarında bir dosya yazılamazsa sonuç yine
+  "tamamlandı" görünüyordu. Artık "3 dosya yazılamadı" ve "Yeniden dene" çıkıyor; çeviriler yeniden ödenmiyor.
+- **Salt okunur oyun dosyaları çevriliyor**, orijinale dönünce işaretleri geri geliyor.
+- **Kaydedilmemiş düzeltmeler sorulmadan silinmiyor.** Editörde motor ya da proje değişince ve pencere kapanınca
+  "Kaydet / Kaydetme / Vazgeç" soruluyor. Toplu çeviri başka oyuna geçerse düzeltmeler bekletiliyor.
+- **Unity Localization:** önce katalog, sonra paket yazılıyor; ikisinin arasında kesinti olursa oyun metinlerini yine
+  yükleyebiliyor. XUnity, Godot ve Unreal dosyaları da yarım kalmıyor.
+- **Adında kesme işareti, Türkçe ya da Japonca harf olan kısayollar** sürükleyip bırakınca açılıyor.
+- **Model indirmeyi durdurmak hata sayılmıyor.** "Durdur"a basınca hata bildirimi çıkıyordu.
+- **Ekran çevirisinde eksik dil paketi söyleniyor.** Oyunun dilini okuyacak Windows OCR paketi yüklü değilse Ekran
+  Çevirisi sayfasında nasıl ekleneceği yazıyor. Yüklü Çince paketi de artık doğru bulunuyor.
+
+### Yedekler
+- **Bir klasörü başka sürücüye bağlanmış oyunlar doğru yedekleniyor.** Bu klasördeki dosyalar yedekte yanlış yere
+  yazılıyor, geri yüklenince yerine dönmüyordu.
+- **Eski sürümün yedekleri işaretleniyor.** Oyun güncellendiyse önceki sürümün yedekleri "Eski sürüm" etiketiyle
+  görünüyor; geri yüklemeden önce yeni dosyaların üzerine yazılacağı ayrıca soruluyor.
+
+### Ekran çevirisi
+- **Akan yazı bir kez çevriliyor.** Harf harf yazılan cümlenin bitmesi bekleniyor. Eskiden yarım cümleler de çevriliyordu;
+  altı cümlelik denemede istek sayısı 13'ten 6'ya indi.
+- **Çeviri özgün yazının üstünde gösterilebiliyor.** Yazının yerine, onun renginde ve boyunda çiziliyor; tıklamalar oyuna
+  geçiyor. "Canlı çevirinin yeri" ayarından seçiliyor.
+- **Birden çok alan ve yok sayılacak alan.** Diyalog ile seçenekler ayrı ayrı izlenebiliyor (en çok 4); değişen sayaç ya
+  da saat gibi yerler dışarıda bırakılabiliyor (en çok 6).
+- **Alanlar oyun başına hatırlanıyor.** Oyun öndeyken canlı izleme kısayolu, seçim sormadan kayıtlı alanlarla başlıyor.
+  Eski kayıtlı altyazı alanı yeni listeye taşınıyor.
+- **İsteğe bağlı daha doğru yazı okuyucu: PP-OCR.** 47 MB, onayınla iniyor ve bilgisayarında çalışıyor. 17 gerçek oyun
+  karesinde harf hatası %13,1'den %1,9'a indi. Japonca ve Çinceyi Windows dil paketi istemeden okuyor. Rusça ve Korecede
+  Windows OCR kullanılmaya devam ediyor. Kare başına daha çok işlemci harcıyor (13 ms yerine 58 ms).
+- **Çeviri yazının üstünde gösterilirken ortada boş siyah kutu kalmıyor.** Gizli kalması gereken çeviri penceresi
+  yerleştirilirken görünür oluyordu. Bir hatayı göstermek için açılırsa da çeviri düzelince kapanıyor.
+- **Başka dilin Windows paketiyle okunan yazıda yabancı harf kalmıyor.** Türkçe paket İngilizce yazıda "tö", "â" ve "->"
+  yerine "-ş" okuyabiliyordu; bu harfler ve oklar düzeltiliyor.
+- **Daha doğru okuyucu gerektiğinde öneriliyor.** Oyunun dil paketi yüklü değilse çeviri penceresinde PP-OCR'ı indirme
+  düğmesi çıkıyor; inince aynı alan yeniden okunuyor.
+- **Analiz sürerken ekran çevirisi hata vermiyor.** Windows OCR aynı anda iki okuma yapamıyordu.
+- **Satır sırası karışmıyor.** Yan yana ya da çok yakın satırlar okunurken yer değiştirebiliyordu.
+
+### İngilizceye çeviri, sözlükler ve güvenlik
+- **Oyunlar İngilizceye de çevriliyor.** Hedef dil listesine İngilizce eklendi: Japonca, Rusça, Çince… oyunlar
+  İngilizce oynanabiliyor. Metinleri zaten hedef dilde olan oyunda Capri dosyalara dokunmadan uyarıyor; Ren'Py oyununun
+  kendi İngilizce çevirisi varsa üzerine yazmıyor.
+- **Hazır sözlükteki yenilikler eski kullanıcılara da ulaşıyor.** Sözlük yalnızca ilk kurulumda kopyalanıyordu. Artık
+  yeni sürümün terimleri ekleniyor; kendi eklediğin, değiştirdiğin ve sildiğin terimler olduğu gibi kalıyor.
+- **API anahtarları arayüze maskeli gidiyor.** Kayıtlı anahtarın yalnızca son dört harfi görünüyor; günlükte ve tanılama
+  dosyasında da gizleniyor. Google Translate anahtarı artık adreste değil, istek başlığında gidiyor.
+- **Uygulama penceresi dışarıdan betik, görsel ya da bağlantı yüklemiyor.** Yalnızca Capri'nin kendi dosyaları çalışıyor.
+- **İndirilen yardımcı araçlar sabit sürümde ve doğrulanıyor** (BepInEx, XUnity, repak, retoc). Eskiden o gün hangi
+  sürüm en yeniyse o kuruluyordu.
+- **İndirilen her dosya doğrulanıyor.** Güncelleme, model, yazı tipi, ekran kartı kitaplığı ve araçlar yalnızca https ile
+  iniyor; SHA-256 özeti tutmayan ya da beklenenden büyük olan dosya kurulmuyor.
+- **Başkasından gelen oyun klasörü Capri'ye oyunun dışındaki bir dosyayı yazdıramıyor ya da sildiremiyor.** Arşivdeki,
+  yedekteki ve kurulum kayıtlarındaki yollar tek yerde denetleniyor; oyun klasörüne konmuş sahte bir Windows aracı
+  çalıştırılmıyor.
+- **API anahtarı şifresiz bağlantıyla internete gönderilmiyor.** `http://` ile yazılmış bir sunucu adresinde Capri durup
+  `https://` istiyor; bilgisayarındaki ve yerel ağındaki sunucular çalışmayı sürdürüyor.
+- **Dışa aktarılan CSV'deki oyun metni Excel'de formül olarak çalışmıyor.**
+- **Mesajlar doğru sayfayı söylüyor.** Artık olmayan "Sağlayıcılar" ve "API ve Ajanlar" sayfalarına yönlendiren
+  mesajlar "Çeviri motorları" diyor.
+- **Dosyanın Özellikler penceresinde ad ve sürüm yazıyor;** paketteki `BENIOKU.txt`'de Capri'nin nasıl kaldırılacağı var.
+
+### İç yapı
+- **Aynı kaynaktan hep aynı kütüphanelerle derleniyor.** Kütüphanelerin ve GitHub iş akışındaki araçların sürümleri
+  özetleriyle sabit (`requirements-lock.txt`); biri farklıysa derleme duruyor. `python build_exe.py --lock` yeniler.
+- Kod denetimi testlere eklendi (`tests/test_code_check.py`): kullanılmayan ya da tanımsız adlar, arayüz betiklerinin
+  sözdizimi, sabitlenmemiş sürüm. Her testle birlikte ve GitHub'da da çalışıyor.
+- `engine_renpy.py` 3.540 satırdan 2.100'e, `app_modern.py` 5.170'ten 840'a indi. Analiz, çeviri işi, oyuna yazma adımları,
+  toplu çeviri, oyunu başlatma, ayarlar ve arayüz kanalı ayrı modüllerde. Gemini çevirisi, kalite editörü ve
+  derleme denetimi; yedekler, yama paylaşımı, dosya çevirici, motor ayarları, oyun tarama ve açılış işleri ayrı dosyalarda
+  (`docs/KOD_YAPISI.md`).
+- Yarıda kalan işi geri alma `file_journal.py`'de, arşiv açma ve geri koyma `archive_unpack.py`'de (RPG Maker ve WOLF
+  ortak), Ren'Py arşiv okuma `rpa_archive.py`'de, şablon hazırlığı `renpy_prepare.py`'de. Testler her yazma adımında
+  elektriği kesip oyunu dosya dosya karşılaştırıyor (`tests/power_cut.py`).
+- Bulut modellerinin adları, kapanış günleri, fiyatları ve istek ayarları `cloud_models.py`'de; istek ve hata kuralları
+  `cloud_request.py`'de toplandı.
+- `app_modern.py` bölündü: ekran çevirisi `screen_translation.py`'de, Çeviri Editörü `translation_editor.py`'de, motor ve
+  model adları `engine_catalog.py`'de, proje dosyalarının yolları `project_store.py`'de, terim kuralları `game_terms.py`'de.
+- Canlı izleme `screen_watch.py`'de, yazının üstüne çizim `overlay.py`'de, oyun ayarları `ocr_profiles.py`'de, PP-OCR
+  `ocr_pp.py`'de. Yazı okuyucular `bench/ocr_compare.py` ile ölçülüyor.
+- Ana sayfa istatistikleri silinen önbelleklerin kayıtlarını biriktirmiyor; aynı anda gelen iki istek çakışmıyor.
+- İndirme `download.py`'de, yardımcı programları çalıştırma `processes.py`'de, Unity ve Unreal'ın ortak çeviri yolu
+  `engine_texts.py`'de toplandı; kullanılmayan kod silindi. Güvenlik kuralları `docs/KOD_YAPISI.md`'de yazıyor,
+  `tests/test_security.py` denetliyor.
+- Testler hoparlörden bildirim sesi çalmıyor.
+
 ## [1.1.2] - 2026-12-21
 ### Yedekler
 - **Oyun güncellendikten sonra yeniden çeviri çalışıyor.** Dosyaları yerinde değişen motorlarda mağaza güncellemesinin

@@ -24,9 +24,15 @@ S.projects = [
   {path: "C:/G/c", title: "Demo C", engine: "rpgmaker", engine_label: "RPG Maker", status: "translated", unique: 3100}];
 S.analysis = {path: "C:/G/a", engine_detail: "Ren'Py 8", stats: {unique: 12480, words: 91000},
   estimate: {pending: 12480, cached: 0, text: "25 dk", model: "Google Gemini", basis: "avg"}, font: {text: "x", ok: false},
-  advice: [{tone: "warn", text: "x", action: "font-fallback", action_label: "Yedek font ekle"}]};
+  untranslated: [{kind: "gap", title: "Okunmayan yerdeki cümleler", text: "1.240 cümle Capri'nin çeviriye almadığı yerlerde duruyor.", count: 1, files: ["level3 (1.240)"]},
+    {kind: "encrypted", title: "Şifreli dosyalar", text: "3 dosya şifreli; içindeki metin okunamadı.", count: 3, files: ["a.gde"]},
+    {kind: "format", title: "Okunamayan dosyalar", text: "52 dosyanın biçimi okunamıyor; içinde metin varsa çevrilmez.", count: 52, files: ["b.db"]},
+    {kind: "images", title: "Resimlerdeki yazılar", text: "Bakılan 56 resmin 2 tanesinde yazı var; resimlerin içi çevrilmez.", count: 2, files: ["c.png"]}],
+  advice: [{tone: "warn", text: "Oyun çeviriden sonra bir hata kaydetti (a.log): x. Çeviriyle ilgili olabilir; oyunda sorun varsa orijinal dosyalara dönüp aynı yeri dene."},
+    {tone: "warn", text: "x", action: "font-fallback", action_label: "Yedek font ekle"}]};
 S.settings.tour_done = true; S.settings.tours_seen = Object.keys(TOURS);
 renderHero(); renderAnalysis(); renderLibraries();
+document.querySelectorAll(".an-left").forEach((row) => { row.open = true; });
 """
 EDITOR = r"""
 S.editor = {model: "gemini", query: "", onlyReview: false, onlyDirty: false, total: 120, dirty: {"Save": "Kaydet"}, compare: null,
@@ -139,6 +145,19 @@ def test_every_page_and_tour_in_every_language(ui, lang, width, zoom):
     _audit(ui, lang, "editor (tutarsız + bul-değiştir)", problems)
     ui.js("S.editor.find.preview = {count: 0, samples: []}; S.editor.incons = []; renderEditor()")
     _audit(ui, lang, "editor (boş sonuçlar)", problems)
+    ui.js("""Object.assign(S.editor, {onlyIncons: false, find: null, onlyReview: true, kind: "number", approved: 1200, total: 1300,
+               kinds: ["Çevrilmedi", "Etiket ya da değişken farklı", "Oyun terimi çeviride yok", "Sayı farklı", "Cümle sonu farklı",
+                       "Çok uzun çeviri", "Kutuya sığmayabilir", "İncelenmeli"].map((label, i) => ({id: i === 3 ? "number" : "k" + i, label, count: 40 + i}))});
+             renderEditor(); showAround({before: {src: "A", tr: "B"}, after: null});""")
+    _audit(ui, lang, "editor (tür süzgeci)", problems)
+    ui.js("""S.glossary.kind = "project"; showPage("glossary"); S.tour != null && endTour();
+             $("#glossaryProject").classList.remove("hidden");
+             call = async (name) => name !== "project_glossary_load" ? null : {title: "Demo", engine: "rpgmaker", rows: [["A", "B"]], address: "sen",
+               notes: "", people: [{name: "Elena", gender: "", note: ""}], proposals: {people: [{name: "Elena", target: "Elena", gender: "m", note: ""}],
+               terms: [{term: "Moon", target: "Luna", note: "x"}]}};
+             loadGlossary();""")
+    time.sleep(0.2)
+    _audit(ui, lang, "sözlük (karakterler ve öneriler)", problems)
     for name in ui.js("Object.keys(TOURS)"):            # bütün turlar, her adım
         steps = ui.js(f"S.tour != null && endTour(); startTour('{name}'); TOURS['{name}'].steps.length")
         for i in range(steps):

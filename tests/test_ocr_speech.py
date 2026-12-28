@@ -83,16 +83,18 @@ VOICES = [{"name": "Microsoft Zira", "lang": "en-US", "localService": True},
 
 def test_pinned_translation_reads_each_new_line_once(page):
     c = page("ocr_pin.html", VOICES)
-    c.js('OCRPIN.update({lang: "tr", speak: true, translation: "Alan izleniyor…", placeholder: true, state: "live"})')
+    c.js('OCRPIN.update({lang: "tr", speak: true, items: [], state: "live"})')
     assert c.js("__spoken") == [], "yer tutucu metin okunmaz"
-    c.js('OCRPIN.update({translation: "Merhaba.", state: "live"})')
-    c.js('OCRPIN.update({translation: "Merhaba.", state: "live"})')
-    c.js('OCRPIN.update({translation: "Hata metni", state: "error"})')
-    c.js('OCRPIN.update({translation: "Nasılsın?", state: "live"})')
+    c.js('OCRPIN.update({items: ["Merhaba."], say: "Merhaba.", state: "live"})')
+    c.js('OCRPIN.update({items: ["Merhaba."], say: "Merhaba.", state: "live"})')
+    c.js('OCRPIN.update({items: ["Merhaba."], notice: "Hata metni", state: "error"})')
+    assert c.js('document.querySelector("#tr").innerText').split() == ["Merhaba.", "Hata", "metni"]
+    c.js('OCRPIN.update({items: ["Merhaba.", "Nasılsın?"], say: "Nasılsın?", state: "live"})')
+    assert c.js('[...document.querySelectorAll("#tr p")].map((p) => p.textContent)') == ["Merhaba.", "Nasılsın?"], "alan başına bir paragraf"
     assert c.js("__spoken") == [["Merhaba.", "tr-TR"], ["Nasılsın?", "tr-TR"]]
     c.js('document.querySelector("#speak").click()')
     assert c.js("__settings") == [{"ocr_speak": False}]
-    c.js('OCRPIN.update({translation: "Sessiz.", state: "live"})')
+    c.js('OCRPIN.update({items: ["Sessiz."], say: "Sessiz.", state: "live"})')
     assert len(c.js("__spoken")) == 2, "kapatınca okumaz"
     assert c.js("__errs") == []
 
@@ -105,4 +107,20 @@ def test_popup_speaks_on_click_and_explains_a_missing_voice(page):
     assert "Windows sesi yok" in c.js('document.querySelector("#meta").textContent')
     c.js('OCRPOP.show({state: "ok", translation: "Hello again.", original: "x", lang: "en", speak: true})')
     assert c.js("__spoken") == [["Hello again.", "en-US"]], "ayar açıksa çeviri gelince okunur"
+    assert c.js("__errs") == []
+
+
+def test_popup_download_button_follows_the_advice(page):
+    c = page("ocr_popup.html", VOICES)
+    c.js('window.__got = []; pywebview.api.install_ocr_reader = async (p) => { __got.push(p); return __got.length > 1; }')
+    c.js('OCRPOP.show({state: "ok", translation: "Merhaba.", original: "x", advice: 0})')
+    assert c.js('getComputedStyle(document.querySelector("#advice")).display') == "none"
+    c.js('OCRPOP.show({state: "ok", translation: "Merhaba.", original: "x", advice: 47})')
+    assert "47 MB" in c.js('document.querySelector("#getReader").textContent')
+    c.js('document.querySelector("#getReader").click()')
+    time.sleep(0.2)
+    assert not c.js('document.querySelector("#getReader").disabled'), "başka iş sürüyorsa yeniden denenebilir"
+    c.js('document.querySelector("#getReader").click()')
+    time.sleep(0.2)
+    assert c.js("__got") == [True, True] and c.js('document.querySelector("#getReader").disabled')
     assert c.js("__errs") == []

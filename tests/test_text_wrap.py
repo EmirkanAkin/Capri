@@ -119,7 +119,7 @@ def test_wolf_rewraps_translations_already_in_the_game_and_flags_overlong(tmp_pa
 
 def test_shortening_edits_may_change_line_breaks_but_not_tags():
     import json
-    from engine_renpy import quality_edit_pairs
+    from renpy_quality import quality_edit_pairs
     src = "A very long source line,\r\nwith a second line [name]."
     draft = "Çok uzun bir kaynak satırı,\r\nikinci satırıyla birlikte [name]."
     replies = iter([json.dumps([{"id": 0, "tr": "Kısa satır, ikinci kısım [name]."}]),
@@ -206,3 +206,10 @@ def test_font_checker_and_line_measure_share_one_reader_that_opens_woff(tmp_path
     assert result["supported_chars"] == ["a", "ğ", "ş"] and result["missing_chars"] == ["ı"]
     assert FontChecker.missing_in_bytes(ttf, "aı") == ["ı"]
     assert tf.font_measure(woff)("aaaa") == 4
+
+
+def test_speaker_line_stays_alone_when_the_message_is_reflowed():
+    import text_fit
+    pages = text_fit.layout_message(["Emma:", "We should", "leave now."], "Emma:\nMuhafızlar geri\ndönmeden önce buradan hemen\nayrılmalıyız bence\n"
+                                    "sevgili dostum\nhadi", 20, 4, len)
+    assert pages[0][0] == "Emma:" and all(len(line) <= 20 for page in pages for line in page)

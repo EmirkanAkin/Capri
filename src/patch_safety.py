@@ -7,6 +7,7 @@ MV/MZ mesajları (bazı eklentiler \\js<…> içindeki JavaScript'i çalıştır
 
   - motorun etiket/kod kuralına göre çeviride kaynaktakinden farklı (yeni ya da eksik) etiket, kod, değişken olmamalı;
   - bağlantı, betik ya da kod çalıştırabilecek kalıplar kaynakta yoksa çeviride de olmamalı;
+  - metnin içinde saklanan JSON (packed_text) çeviride de aynı biçimde okunabilmeli;
   - kaynaktan fazla satır sonu ve kontrol karakteri olmamalı; çeviri makul uzunlukta olmalı.
 
 Uymayan satır alınmaz. Arşiv boyutu ve satır sayısı da sınırlıdır (sıkıştırma bombasına karşı).
@@ -19,6 +20,8 @@ import re
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, Tuple
+
+import packed_text
 
 MAX_MANIFEST = 64 * 1024
 MAX_TRANSLATIONS = 32 * 1024 * 1024
@@ -34,7 +37,7 @@ _RISKY = re.compile(
 def engine_pattern(engine: str) -> "re.Pattern":
     """Motorun çeviride birebir korunması gereken etiket/kod kuralı (çeviri motorlarının kullandığı kuralın aynısı)."""
     if engine == "renpy":
-        from engine_renpy import PROTECTED
+        from renpy_text import PROTECTED
         return PROTECTED
     if engine == "rpgmaker":
         from engine_rpgmaker import PROTECTED_RPGM
@@ -54,6 +57,9 @@ def engine_pattern(engine: str) -> "re.Pattern":
     if engine == "wolf":
         from engine_wolf import PROTECTED_WOLF
         return PROTECTED_WOLF
+    if engine == "rpgm2k":
+        from engine_rpgm2k import PROTECTED_RPGM2K
+        return PROTECTED_RPGM2K
     from providers import CLOUD_PROTECTED
     return CLOUD_PROTECTED
 
@@ -69,7 +75,10 @@ def safe_entry(source: Any, target: Any, pattern: "re.Pattern") -> bool:
         return False
     if _CONTROL.search(target) or target.count("\n") > source.count("\n") or target.count("\r") > source.count("\r"):
         return False
-    if _tokens(pattern, source) != _tokens(pattern, target):
+    if packed_text.broken(source, target):
+        return False
+    from engine_common import plain_percents
+    if _tokens(pattern, source) != _tokens(pattern, plain_percents(source, target)):
         return False
     return all(_tokens(_RISKY, target)[k] <= n for k, n in _tokens(_RISKY, source).items()) and \
         not (set(_tokens(_RISKY, target)) - set(_tokens(_RISKY, source)))
@@ -104,6 +113,19 @@ CSV_HEADER = ("Kaynak", "Çeviri", "İncelenmeli")
 MAX_CSV = 64 * 1024 * 1024
 
 
+_CSV_FORMULA = re.compile(r"'*[=+\-@\t\r]")
+
+
+def csv_cell(text: str) -> str:
+    """Excel "=", "+", "-", "@" ile başlayan hücreyi formül sayar: "-Merhaba" bozulur, kötü niyetli bir satır komut
+    çalıştırabilir. Başa konan kesme işareti hücreyi düz metin yapar; csv_text geri alır."""
+    return "'" + text if _CSV_FORMULA.match(text) else text
+
+
+def csv_text(cell: str) -> str:
+    return cell[1:] if cell.startswith("'") and _CSV_FORMULA.match(cell) else cell
+
+
 def csv_export(cache: Dict[str, str], review: Any = ()) -> str:
     import csv
     import io
@@ -112,7 +134,7 @@ def csv_export(cache: Dict[str, str], review: Any = ()) -> str:
     writer = csv.writer(out, delimiter=";", quoting=csv.QUOTE_MINIMAL, lineterminator="\r\n")
     writer.writerow(CSV_HEADER)
     for src in list(cache) + [r for r in flagged if r not in cache]:
-        writer.writerow((src, cache.get(src, ""), "evet" if src in flagged else ""))
+        writer.writerow((csv_cell(src), csv_cell(cache.get(src, "")), "evet" if src in flagged else ""))
     return "﻿" + out.getvalue()
 
 
@@ -140,7 +162,7 @@ def csv_import(text: str, cache: Dict[str, str], known: Any, engine: str) -> Dic
     for row in rows[:MAX_ENTRIES]:
         if len(row) < 2 or not row[0]:
             continue
-        src, tr = row[0], row[1]
+        src, tr = csv_text(row[0]), csv_text(row[1])
         if src not in known:
             unknown += 1
         elif not tr.strip() or tr == cache.get(src, ""):

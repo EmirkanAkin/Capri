@@ -50,3 +50,14 @@ def test_tags_and_line_prefixes_do_not_count_as_differences():
     assert cs.units("#2@1You're overstepping.") & cs.units("You're overstepping.")
     assert cs.units("\\c[4]Hello\\c[0] there, friend!") & cs.units("Hello there, friend!")
     assert cs.units("First line\nSecond line here") >= {"first line", "second line here"}
+
+
+def test_own_translations_without_turkish_letters_are_not_leftovers():
+    import text_discovery as td
+    done = {"Hey, it's bath time.": "Hey, banyo vakti geldi.", "Hey, hey. What is it?": "Hey, hey. Nelerden\nbahsediyorsun?",
+            "I still want to know.": "I still want to know."}
+    found = [("Map1", "Hey, banyo vakti geldi."), ("Map1", "Hey, hey. Nelerden"), ("Map1", "I still want to know."),
+             ("Map2", "Where did everyone go?")]
+    assert td.coverage(found)[0] > 2
+    total, places = td.coverage(found, ignore=cs.written(done))
+    assert total == 2 and {p.where for p in places} == {"Map1", "Map2"}, "gerçekten İngilizce kalanlar bildirilir"

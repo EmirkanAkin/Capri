@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 
 import app_modern
+import download
+import user_errors
 import engine_renpy
 import local_llm
 import providers
@@ -31,8 +33,11 @@ def test_catalog_is_pinned_and_verifiable():
     for runtime in local_llm.RUNTIMES.values():
         assert all(re.fullmatch(r"[0-9a-f]{64}", f["sha256"]) for f in runtime["files"])
     assert set(local_llm.RUNTIMES) == {"vulkan"}, "Vulkan her ekran kartında çalışır; CUDA'nın hız farkı %10 (ölçüldü)"
-    for vram, tier in ((12, "heavy"), (8, "medium"), (None, "light")):
-        assert local_llm.BY_ID[local_llm.recommend(vram)["model"]]["tier"] == tier
+    for vram in (4, 6, 8, 12, 24):
+        fits = [m for m in local_llm.CATALOG if m["vram_gb"] <= vram and "newer" not in m]
+        best = local_llm.BY_ID[local_llm.recommend(vram)["model"]]
+        assert best in fits and local_llm.score(best) == max(map(local_llm.score, fits)), "sığanların en iyisi"
+    assert local_llm.BY_ID[local_llm.recommend(None)["model"]]["tier"] == "light"
 
 
 # ── İndirme ──────────────────────────────────────────────────────────────────
@@ -45,7 +50,7 @@ class _Resp(io.BytesIO):
 
 
 def _opener(data: bytes):
-    return lambda request, timeout: _Resp(data)
+    return lambda url, timeout: _Resp(data)
 
 
 def test_download_verifies_size_and_sha256(tmp_path):
@@ -53,16 +58,17 @@ def test_download_verifies_size_and_sha256(tmp_path):
     good = hashlib.sha256(data).hexdigest()
     target = tmp_path / "m.gguf"
     seen = []
-    local_llm._download("https://example.invalid/m.gguf", target, len(data), good, lambda d, t: seen.append(d), None, _opener(data))
+    fetch = lambda path, sha, **kw: download.fetch("https://example.invalid/m.gguf", path, sha, len(data), opener=_opener(data), **kw)
+    fetch(target, good, progress=lambda d, t: seen.append(d))
     assert target.read_bytes() == data and seen[-1] == len(data)
     bad = tmp_path / "bad.gguf"
-    with pytest.raises(ValueError, match="doğrulanamadı"):
-        local_llm._download("https://example.invalid/m.gguf", bad, len(data), "0" * 64, None, None, _opener(data))
+    with pytest.raises(download.DownloadError, match="doğrulanamadı"):
+        fetch(bad, "0" * 64)
     assert not bad.exists() and not list(tmp_path.glob("*.part")), "bozuk dosya bırakılmaz"
     cancel = threading.Event()
     cancel.set()
-    with pytest.raises(local_llm.DownloadCancelled):
-        local_llm._download("https://example.invalid/m.gguf", tmp_path / "c.gguf", len(data), good, None, cancel, _opener(data))
+    with pytest.raises(download.DownloadCancelled):
+        fetch(tmp_path / "c.gguf", good, cancel=cancel)
     assert not list(tmp_path.glob("c.gguf*"))
 
 
@@ -210,7 +216,7 @@ def test_screen_translation_prefers_milmmt_and_readiness_check(tmp_path, monkeyp
     ok, text, _ms = providers.translate_single_text("Hi.", "local", "tr", "en", local_model="milmmt-4b")
     assert ok and text == "TR(Hi.)" and calls[-1] == "milmmt-4b"
     monkeypatch.setattr(local_llm, "server_exe", lambda flavor=None: None)
-    with pytest.raises(app_modern.UserError, match="Ollama gerekmez"):
+    with pytest.raises(user_errors.UserError, match="Ollama gerekmez"):
         bridge._check_model_ready("rpgmaker")
     assert bridge._quality_provider() == "gemini" if providers.load_provider_config().gemini_keys else True
 
@@ -229,6 +235,19 @@ def test_download_task_installs_runtime_then_model(tmp_path, monkeypatch):
     assert {m["id"]: m["installed"] for m in state["models"]}["translategemma-4b"]
 
 
+def test_stopping_a_model_download_is_not_reported_as_an_error(tmp_path, monkeypatch):
+    def stopped(*_args):
+        raise download.DownloadCancelled()
+    monkeypatch.setattr(local_llm, "server_exe", lambda flavor=None: Path("x"))
+    monkeypatch.setattr(local_llm, "install_model", stopped)
+    bridge, failed, told = make_bridge(tmp_path, monkeypatch), [], []
+    monkeypatch.setattr(bridge, "_task_failed", lambda *args: failed.append(args))
+    monkeypatch.setattr(bridge, "_notify", lambda title, detail="", *rest, **kw: told.append((title, detail)))
+    run_sync(bridge, "download_local_model", "translategemma-4b")
+    assert not failed and len(told) == 1
+    assert "durduruldu" in told[0][0] and "çeviriler kaydedildi" not in told[0][1], "indirmede kaydedilen çeviri yoktur"
+
+
 def test_app_update_keeps_downloaded_models():
     import updater
     assert {"models_llm", "tools"} <= set(updater.PROTECTED), "güncelleme indirilen modelleri silmez"
@@ -242,7 +261,7 @@ def test_recommendation_does_not_wait_for_background_gpu_detection(tmp_path, mon
     bridge._gpu = {"name": "Algılanıyor…", "detail": "", "cuda": False}
     state = bridge.local_models()
     best = local_llm.recommend(12)["model"]
-    assert state["vram_gb"] == 12.0 and state["recommended"]["model"] == best and local_llm.BY_ID[best]["tier"] == "heavy"
+    assert state["vram_gb"] == 12.0 and state["recommended"]["model"] == best
     assert [m["id"] for m in state["models"] if m["recommended"]] == [best]
 
 

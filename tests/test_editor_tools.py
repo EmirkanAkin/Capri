@@ -4,6 +4,8 @@ import json
 import pytest
 
 import app_modern
+import project_store
+import translation_editor
 import editor_tools as et
 from test_app import make_bridge, make_rpgmaker_game, run_sync
 
@@ -90,7 +92,7 @@ def test_bridge_tmx_import_skips_broken_tags(tmp_path, monkeypatch):
 
 
 def _write_terms(bridge, terms):
-    path = app_modern.project_glossary_path(app_modern.Path(bridge._game["root"]))
+    path = project_store.project_glossary_path(app_modern.Path(bridge._game["root"]))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"terms": terms}, ensure_ascii=False), encoding="utf-8")
 
@@ -149,7 +151,7 @@ def test_saved_bulk_changes_can_be_undone_step_by_step(tmp_path, monkeypatch):
 
 def test_undo_leaves_lines_changed_later_alone_and_restores_review(tmp_path, monkeypatch):
     bridge, path = _bridge_with_cache(tmp_path, monkeypatch, {"Go": "Go", "Stay": "Kal"})
-    review_file = app_modern.review_path_for(path)
+    review_file = project_store.review_path_for(path)
     review_file.parent.mkdir(parents=True, exist_ok=True)
     review_file.write_text(json.dumps(["Go"]), encoding="utf-8")
     bridge.editor_save("ollama", {"Go": "Git", "Stay": "Dur"})
@@ -164,11 +166,21 @@ def test_undo_leaves_lines_changed_later_alone_and_restores_review(tmp_path, mon
 
 def test_undo_history_is_capped(tmp_path, monkeypatch):
     bridge, path = _bridge_with_cache(tmp_path, monkeypatch, {"A": "a"})
-    monkeypatch.setattr(app_modern, "UNDO_STEPS", 3)
+    monkeypatch.setattr(translation_editor, "UNDO_STEPS", 3)
     for i in range(5):
         bridge.editor_save("ollama", {"A": f"a{i}"})
-    history = json.loads(app_modern.undo_path_for(path).read_text(encoding="utf-8"))
+    history = json.loads(project_store.undo_path_for(path).read_text(encoding="utf-8"))
     assert [h["lines"]["A"][1] for h in history] == ["a2", "a3", "a4"]
-    monkeypatch.setattr(app_modern, "UNDO_LINES", 1)
+    monkeypatch.setattr(translation_editor, "UNDO_LINES", 1)
     bridge.editor_save("ollama", {"A": "b", "B": "c"})
-    assert len(json.loads(app_modern.undo_path_for(path).read_text(encoding="utf-8"))) == 1, "en yeni adım hep kalır"
+    assert len(json.loads(project_store.undo_path_for(path).read_text(encoding="utf-8"))) == 1, "en yeni adım hep kalır"
+
+
+def test_turkish_lines_kept_as_they_are_do_not_look_untranslated(tmp_path, monkeypatch):
+    bridge = make_bridge(tmp_path, monkeypatch, model="gemini")
+    bridge._select_game(str(make_rpgmaker_game(tmp_path / "game")))
+    path = bridge._cache_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"Kapı kilitli, sonra gel.": "Kapı kilitli, sonra gel.", "Come back later": "Come back later"}), encoding="utf-8")
+    flags = {i["src"]: i["flag"] for i in bridge.editor_load("gemini")["items"]}
+    assert flags == {"Kapı kilitli, sonra gel.": False, "Come back later": True}

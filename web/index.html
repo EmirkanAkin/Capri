@@ -2,6 +2,7 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http://127.0.0.1:*; font-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Capri</title>
   <link rel="stylesheet" href="app.css">
@@ -313,6 +314,7 @@
             <input class="input g-search" id="glossarySearch" placeholder="Terimlerde ara" spellcheck="false">
           </div>
           <span class="status-msg" id="glossaryStatus"></span>
+          <div class="panel hidden" id="glossaryProposals" style="margin-top:14px"></div>
           <div class="panel hidden" id="glossaryProject" style="margin-top:14px"></div>
           <div class="table glossary" id="glossaryTable"></div>
           <button class="table-add" id="glossaryAdd"><svg class="i"><use href="#i-plus"/></svg>Terim ekle</button>
@@ -337,7 +339,7 @@
           <div class="panel json-form">
             <label><span class="field-label">Giriş</span><input class="input" id="jsonInput" placeholder="Dosya veya klasör yolu" spellcheck="false"></label>
             <label><span class="field-label">Çıkış</span><input class="input" id="jsonOutput" placeholder="Otomatik" spellcheck="false"></label>
-            <div class="json-foot"><span class="status-msg" id="jsonModel"></span><span class="grow field-hint">Boş bırakılırsa JSON'da adın sonuna “_tr” eklenir, altyazı “ad.tr.srt” olarak yanına yazılır; orijinale dokunulmaz.</span>
+            <div class="json-foot"><span class="status-msg" id="jsonModel"></span><span class="grow field-hint">Boş bırakılırsa JSON'da adın sonuna hedef dilin kodu (“_tr” gibi) eklenir, altyazı “ad.tr.srt” olarak yanına yazılır; orijinale dokunulmaz.</span>
               <button class="btn lime" data-action="json-run"><svg class="i"><use href="#i-play"/></svg>Çevir</button></div>
           </div>
         </section>
@@ -431,7 +433,7 @@
             </div>
             <div class="ocr-action">
               <div class="panel-title">Canlı izle</div>
-              <p class="panel-desc">Altyazı alanını sabitle; yazı değiştikçe çevrilir, oyun penceresi taşınınca alan da kayar.</p>
+              <p class="panel-desc">Altyazı alanını sabitle; yazı bitince çevrilir, oyun penceresi taşınınca alan da kayar.</p>
               <div class="row-actions"><button class="btn" data-action="ocr-pin" id="ocrPinBtn"><svg class="i"><use href="#i-pin"/></svg>Alanı sabitle</button><span class="hotkey" id="hkPinView">Ctrl + Shift + Y</span></div>
             </div>
             <div class="ocr-action wide">
@@ -458,15 +460,17 @@
               <div class="set-ctl"><input type="range" class="range" id="ocrInterval" min="150" max="1500" step="50"></div>
             </div>
             <div class="set-row">
-              <div class="set-text"><b>Sabit çeviri penceresi</b></div>
+              <div class="set-text"><b>Canlı çevirinin yeri</b><span>“Orijinalin üstünde” çeviriyi oyundaki yazının yerine çizer; tıklamalar oyuna geçer.</span></div>
               <div class="set-ctl"><div class="seg" id="ocrPlace"><button data-place="below">Alanın altında</button><button data-place="over">Orijinalin üstünde</button></div></div>
             </div>
             <label class="set-row">
               <div class="set-text"><b>Çeviriyi sesli oku</b><span>Windows'un yüklü sesiyle okunur. Canlı çeviride her yeni satır okunur; penceredeki hoparlör düğmesiyle de açılıp kapanır.</span></div>
               <div class="set-ctl"><span class="switch"><input type="checkbox" id="ocrSpeakToggle"><i></i></span></div>
             </label>
+            <div class="set-row" id="ocrReader"></div>
+            <div class="set-row hidden" id="ocrPack"></div>
             <div class="set-row">
-              <div class="set-text"><b>Durum</b><span>Windows'un yerleşik OCR'ı kullanılır; indirme gerekmez.</span></div>
+              <div class="set-text"><b>Durum</b></div>
               <div class="set-ctl engine-rows" id="ocrRows"></div>
             </div>
           </div>
@@ -475,10 +479,15 @@
             <ul class="notes">
               <li>Oyun “özel tam ekran”daysa pencere çizilemez; “kenarlıksız” modda çalıştır.</li>
               <li>Çeviri pencereleri ekran yakalamaya görünmez; Capri kendi yazısını okumaz.</li>
-              <li>Daha iyi tanıma için Windows'a İngilizce dil paketini ekle.</li>
+              <li>Alanları bir kez ayarladığın oyunda canlı izleme kısayolu, seçim sormadan aynı alanlarla başlar.</li>
               <li>Seçim ekranında <b>Esc</b> veya sağ tık iptal eder.</li>
             </ul>
           </details>
+          <div class="section hidden" id="ocrProfilesPanel">
+            <div class="section-head"><div><h3 class="section-title small">Kayıtlı oyunlar</h3>
+              <p class="panel-desc">Alanlarını ayarladığın oyunlar. Oyun öndeyken canlı izleme kısayolu yeter.</p></div></div>
+            <div class="list" id="ocrProfiles"></div>
+          </div>
           <div class="section" id="ocrHistoryPanel">
             <div class="section-head"><div><h3 class="section-title small">Son ekran çevirileri</h3>
               <p class="panel-desc">Kaçırdığın altyazıları buradan oku. Yalnızca bu oturumda tutulur.</p></div>

@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Set, Tuple
 
+from packed_text import is_json
+
 # Hiçbir zaman metin olmayan türler (dosya, sayı, açma/kapama, veritabanı kimlikleri, MZ renk / konum / simge)
 NON_TEXT_TYPES = {"number", "boolean", "file", "animation", "actor", "class", "skill", "item", "weapon", "armor",
                   "enemy", "troop", "state", "tileset", "common_event", "switch", "variable", "icon", "color",
@@ -37,6 +39,22 @@ TEXT_TYPES = {"multiline_string", "note"}       # çok satırlı yazı: adı ne 
 _BLOCK = re.compile(r"/\*(:[\w-]*|~struct~\s*([\w$]+)\s*:[\w-]*)(.*?)\*/", re.S)
 _TAG = re.compile(r"^\s*\*?\s*@(\w+)\s*(.*?)\s*$")
 _STRUCT = re.compile(r"struct\s*<\s*([\w$]+)\s*>")
+
+
+def note_text(name: str, value: str, spec: Optional["ParamSpec"]) -> Optional[str]:
+    """Tırnaklı JSON olarak saklanan yazının kendisi; değer öyle değilse None. RPG Maker `note` türünü ve VisuStella
+    eklentileri adı ":json" ile biten değerleri böyle saklar ("\\\\C[2]Merhaba\\n…"): eklenti JSON.parse ile okur, kaçışı
+    bozulan değer oyunu "SyntaxError … in JSON" ile durdurur. Ham saklandığı bildirilen türlere dokunulmaz."""
+    text = value.strip()
+    if len(text) < 2 or text[0] != '"' or text[-1] != '"':
+        return None
+    if spec is not None and spec.base not in ("", "note") and not name.endswith(":json"):
+        return None
+    try:
+        inner = json.loads(text)
+    except ValueError:
+        return None
+    return inner if isinstance(inner, str) else None
 
 
 @dataclass
@@ -122,9 +140,14 @@ class Catalog:
                 return False
             if spec.base in TEXT_TYPES:
                 import text_discovery as td
-                from engine_rpgmaker import PROTECTED_RPGM, _PLUGIN_CODE, _PLUGIN_FILE
-                return (bool(re.search(r"[^\W\d_]", text)) and not _PLUGIN_CODE.search(text)
-                        and not _PLUGIN_FILE.match(text) and td.sentence_score(text, td.DEFAULT_LANG, PROTECTED_RPGM) >= td.LABEL)
+                from engine_rpgmaker import PROTECTED_RPGM, _PLUGIN_CODE, _PLUGIN_FILE, _PLUGIN_NON_TEXT, _PLUGIN_TEXT_PARAM
+                shown = PROTECTED_RPGM.sub(" ", text)
+                if not re.search(r"[^\W\d_]", shown) or _PLUGIN_CODE.search(text) or _PLUGIN_FILE.match(text):
+                    return False
+                label = name.removesuffix(":json")
+                if _PLUGIN_TEXT_PARAM.search(label) and not _PLUGIN_NON_TEXT.search(label) and re.search(r"[^\W\d_]{2}", shown):
+                    return True                 # adı da metin diyor: "Y-Yeah...", "Um..." gibi kısa konuşmalar
+                return td.sentence_score(text, td.DEFAULT_LANG, PROTECTED_RPGM) >= td.LABEL
         return fallback(name, value)
 
     def walk(self, plugin: str, spec: Optional[ParamSpec], name: str, value: Any, visit) -> Any:
@@ -140,7 +163,13 @@ class Catalog:
                 if isinstance(inner, (list, dict)):
                     new = self.walk(plugin, spec, name, inner, visit)
                     return value if new == inner else json.dumps(new, ensure_ascii=False, separators=(",", ":"))
-            return visit(name, value, spec)
+            inner = note_text(name, value, spec)
+            if inner is not None:
+                new = self.walk(plugin, spec, name, inner, visit)
+                return value if new == inner else json.dumps(new, ensure_ascii=False)
+            new = visit(name, value, spec)
+            # Eklenti bu değeri JSON olarak okuyor olabilir: geçerliyken geçersiz olacaksa özgünü kalır
+            return value if stripped[:1] == '"' and is_json(stripped) and not is_json(str(new)) else new
         if isinstance(value, list):
             item_spec = spec.element() if spec else None
             return [self.walk(plugin, item_spec, name, item, visit) for item in value]
@@ -171,4 +200,4 @@ def catalog(data_dir: Path) -> Catalog:
     return out
 
 
-__all__ = ["ParamSpec", "PluginMeta", "Catalog", "parse", "catalog", "NON_TEXT_TYPES", "TEXT_TYPES"]
+__all__ = ["note_text", "ParamSpec", "PluginMeta", "Catalog", "parse", "catalog", "NON_TEXT_TYPES", "TEXT_TYPES"]

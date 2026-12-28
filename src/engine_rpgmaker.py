@@ -16,6 +16,7 @@ from rpgm_scripts import replace_literals, script_literals
 import rpgm_plugin_meta
 import rpgm_slots
 import text_fit
+import translation_plan
 
 # engine_common modülünden gerekli içe aktarımlar
 from engine_common import (
@@ -86,11 +87,63 @@ def _speaker_name(name: str, translations: Dict[str, str]) -> str:
     return re.sub(r"[\]\\\r\n]", "", translations.get(name) or name).strip() or name
 
 
+# Seçeneğin görünme koşulu ("if(s[307])Recycle", "Leave if(v[2]==1)"): metne bitişik kaldığında modeller ilk sözcüğü kodun
+# parçası sanıp çevirmiyordu ("Acquire Çilingir"). Koşul ayrılır, modele yalnızca metin gider.
+_CONDITION = r"(?:if|en)\([^()\r\n]*\)"
+_CONDITIONAL = re.compile(rf"^(\s*(?:{_CONDITION}\s*)*)(.*?)((?:\s*\b{_CONDITION})*\s*)$", re.IGNORECASE | re.DOTALL)
+
+
+def split_condition(text: str) -> tuple:
+    """(öndeki koşul, metin, sondaki koşul); koşul yoksa ya da geriye harf kalmıyorsa ("", metin, "")."""
+    if "(" not in text or "\n" in text.strip():
+        return "", text, ""
+    before, core, after = _CONDITIONAL.match(text).groups()
+    if not (before.strip() or after.strip()) or not re.search(r"[^\W\d_]", core):
+        return "", text, ""
+    return before, core, after
+
+
+def condition_translations(texts: List[str], cache: Dict[str, str]) -> Dict[str, str]:
+    """Koşuluyla birlikte kayıtlı eski çevirilerden koşulsuz karşılıklar. İlk sözcüğü çevrilmeden kalmış olanlar
+    ("Acquire Çilingir") alınmaz: yeniden çevrilir."""
+    found: Dict[str, str] = {}
+    for text in texts:
+        before, core, after = split_condition(text)
+        old = cache.get(text)
+        if not (before or after) or core in cache or not isinstance(old, str):
+            continue
+        old_before, new, old_after = split_condition(old)
+        if (old_before, old_after) != (before, after) or new == core:
+            continue
+        first, kept = re.search(r"[^\W\d_]+", core), re.search(r"[^\W\d_]+", new)
+        if kept and first.group(0).lower() != kept.group(0).lower():
+            found[core] = new
+    return found
+
+
+def note_translations(texts: List[str], cache: Dict[str, str]) -> Dict[str, str]:
+    """Tırnaklı JSON'uyla birlikte kayıtlı eski çevirilerden yazının kendisinin karşılıkları (rpgm_plugin_meta.note_text).
+    Model kaçışları bozmuş olabilir ("\\\\C[2]" → "\\C[2]"): kodları kaynakla birebir aynı çıkan alınır, kalanı yeniden çevrilir."""
+    found: Dict[str, str] = {}
+    for text in texts:
+        old = cache.get(json.dumps(text, ensure_ascii=False))
+        if text in cache or not isinstance(old, str) or len(old) < 3 or old[0] != '"' or old[-1] != '"':
+            continue
+        try:
+            new = json.loads(old)
+        except ValueError:
+            new = re.sub(r"\\\\|\\n(?!\[)|\\\"", lambda m: {"\\\\": "\\", "\\n": "\n"}.get(m.group(0), '"'), old[1:-1])
+        if isinstance(new, str) and new.strip() and new != text \
+                and sorted(PROTECTED_RPGM.findall(new)) == sorted(PROTECTED_RPGM.findall(text)):
+            found[text] = new
+    return found
+
+
 def speaker_sources(texts: List[str]) -> List[str]:
-    """Çevirmene gidecek benzersiz metinler: konuşmacı adları ile mesaj gövdesi ayrı öğelerdir."""
+    """Çevirmene gidecek benzersiz metinler: konuşmacı adları ile mesaj gövdesi ayrı öğelerdir; seçenek koşulu gitmez."""
     out: List[str] = []
     for text in texts:
-        name, body = split_speaker(text)
+        name, body = split_speaker(split_condition(text)[1])
         out += ([name] if name is not None else []) + _line_speakers(body)
         if body.strip():
             out.append(body)
@@ -101,18 +154,19 @@ def join_speaker(texts: List[str], translations: Dict[str, str]) -> Dict[str, st
     """speaker_sources ile ayrılan çevirileri asıl metinlere geri birleştirir: {asıl metin: çeviri}."""
     result: Dict[str, str] = {}
     for text in texts:
-        name, body = split_speaker(text)
+        before, core, after = split_condition(text)
+        name, body = split_speaker(core)
         if name is None:
-            if text not in translations:
+            if core not in translations:
                 continue
-            joined = translations[text]
+            joined = translations[core]
         else:
-            prefix, _name, sep, _body = _speaker_parts(text)
+            prefix, _name, sep, _body = _speaker_parts(core)
             new_body = (translations.get(body) or body) if body.strip() else body
             joined = f"{prefix}{_speaker_name(name, translations)}{sep}{new_body}"
         if _line_speakers(body):
             joined = _LINE_SPEAKER.sub(lambda s: s.group(1) + _speaker_name(s.group(2), translations) + s.group(3), joined)
-        result[text] = joined
+        result[text] = f"{before}{joined}{after}"
     return result
 
 
@@ -284,7 +338,11 @@ _PLUGIN_NON_TEXT = re.compile(
     r"image|picture|pict|face|file|folder|sound|\bse\b|bgm|bgs|\bme\b|font|icon|switch|variable|symbol|key|code|"
     r"script|eval|formula|condition|\bids?\b|colou?r|\bx\b|\by\b|width|height|opacity|offset|position|size|align|"
     r"speed|anim|json|url|link|class|tag|note|regexp?|pattern|format", re.IGNORECASE)
-_PLUGIN_CODE = re.compile(r"=>|\bfunction\b|\bthis\.|\$game|\$data|\beval\b|\breturn\b|[;{}]|\(\s*\)|\bnew\s+\w")
+# Program kodu olan değerler. "I did it for this.", "in return…", "a new day" cümledir: sözcük tek başına kod sayılmaz.
+_PLUGIN_CODE = re.compile(
+    r"=>|\bfunction\b\s*[\w$]*\s*\(|\bthis\.[A-Za-z_$]|\$(?:game|data)|\beval\s*\(|\breturn\b[^\n]*;"
+    r"|\breturn\s+(?:(?:true|false|null|this)\b|!|-?\d+\s*$|[\w$]+[.(\[][\w$)\]])|;\s*$|(?<!\\)[{}]|\w\(\s*\)"
+    r"|\bnew\s+[A-Z][\w.]*\s*\(|[\w)\]]\s*[=!]==?\s*[\w'\"(]|&&|(?<!\\)\|\||^\s*(?://|/\*|(?:const|let|var)\s+[\w$]+\s*=)", re.MULTILINE)
 _PLUGIN_FILE = re.compile(r"^[\w\-./\\]+\.\w{2,4}$")
 _PLUGIN_IDENT = re.compile(r"^[a-z_$][\w$]*$|^[A-Z_][A-Z0-9_]+$|^\w+_\w+$")
 
@@ -448,7 +506,7 @@ def plugins_file(data_dir: Path) -> Path:
 
 
 def _plugin_value_is_text(name: str, value: str) -> bool:
-    text = value.strip()
+    text, name = value.strip(), name.removesuffix(":json")      # VisuStella: ad sonundaki tür, adın parçası değil
     if not text or len(text) > 400 or not re.search(r"[^\W\d_]", text):
         return False
     if _PLUGIN_NON_TEXT.search(name) or not _PLUGIN_TEXT_PARAM.search(name):
@@ -834,13 +892,15 @@ def write_translations_mv_mz(
                 atomic_write(json_file, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
                              in_place_fallback=True)
             except OSError as e:
-                log(f"Dosya yazılırken hata {json_file.name}: {e}")
+                translation_plan.not_written(json_file, e, log)
                 continue
             changed_count += changed
     if reflowed:
         log(f"{reflowed} mesajın satırları pencereye göre yeniden düzenlendi")
     try:
         changed_count += write_plugin_translations(data_dir, translations, log)
+    except OSError as e:
+        translation_plan.not_written(data_dir.parent / "js" / "plugins.js", e, log)
     except Exception as e:      # eklenti dosyası beklenmedik biçimdeyse diğer çeviriler yine yazılmış olur
         log(f"plugins.js yazılırken hata: {e}")
     try:
@@ -890,12 +950,18 @@ def write_translations_vxace(
                 node.text = new
                 changed += 1
         if changed:
-            atomic_write(path, rgss_marshal.dumps(obj))
+            try:
+                atomic_write(path, rgss_marshal.dumps(obj), in_place_fallback=True)
+            except OSError as error:
+                translation_plan.not_written(path, error, log)
+                continue
             changed_total += changed
             log(f"Güncellendi: {path.name} ({changed} metin)")
     scripts = rgss_scripts.scripts_path(data_dir, RGSS_EXT.get(engine_type, ".rvdata2"))
     try:
         changed_total += rgss_scripts.write_scripts(scripts, translations, log)
+    except OSError as error:
+        translation_plan.not_written(scripts, error, log)
     except Exception as exc:
         log(f"Yazılamadı: {scripts.name} ({exc})")
     return changed_total

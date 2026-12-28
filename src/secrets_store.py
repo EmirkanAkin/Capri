@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wt
-from typing import Optional
+import re
+from typing import Optional, Sequence
 
 PREFIX = "Capri/"
 LEGACY_PREFIXES = ("OmniTrans/",)
@@ -93,3 +94,35 @@ def set(name: str, value: str) -> bool:
 def delete(name: str) -> None:
     if _adv:
         _adv.CredDeleteW(PREFIX + name, CRED_TYPE_GENERIC, 0)
+
+
+# ── Gösterme ve günlük ───────────────────────────────────────────────────────
+DOT = "\u2022"
+_IN_TEXT = (re.compile(r"((?:[?&]|\b)(?:key|api[-_]?key|token)=)[^&\s'\"<>)]+", re.IGNORECASE),
+            re.compile(r"(\b(?:Bearer|DeepL-Auth-Key)\s+)[\w.:\-]{8,}", re.IGNORECASE),
+            re.compile(r"()\b(?:sk-[\w\-]{12,}|AIza[\w\-]{20,}|gsk_\w{12,}|xai-[\w\-]{12,}|csk-[\w\-]{12,})"))
+
+
+def mask(value: str) -> str:
+    """Arayüze giden hâl: yalnızca son dört harf görünür (kullanıcı hangi anahtar olduğunu tanısın)."""
+    return DOT * 12 + (value[-4:] if len(value) >= 16 else "") if value else ""
+
+
+def unmask(value: str, stored: Sequence[str], index: int = 0) -> str:
+    """Arayüzden dönen değer: hâlâ maskeliyse kayıtlı anahtar, yoksa yazılan yeni anahtar. Maske yanlışlıkla bozulduysa
+    (bir harfi silinmiş) o sıradaki anahtar korunur; maskenin yanına yapıştırılan yeni anahtar da tanınır."""
+    value = value.strip()
+    if DOT not in value:
+        return value
+    kept = next((key for key in stored if key and mask(key) == value), stored[index] if index < len(stored) else "")
+    rest = value.replace(DOT, "")
+    if len(rest) < 16:
+        return kept
+    return rest.removeprefix(kept[-4:]) if value.startswith(DOT) else rest.removesuffix(kept[-4:]) if kept else rest
+
+
+def redact(text: str) -> str:
+    """Hata metni ve günlükten anahtarları çıkarır (adresteki key=…, Bearer …, bilinen anahtar biçimleri)."""
+    for pattern in _IN_TEXT:
+        text = pattern.sub(r"\1<gizli>", text)
+    return text

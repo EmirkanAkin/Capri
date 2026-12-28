@@ -3,8 +3,8 @@ import json
 
 import pytest
 
+import translation_job
 import translation_plan as tp
-from languages import speaker_note
 
 
 @pytest.fixture(autouse=True)
@@ -43,15 +43,14 @@ def test_hybrid_failure_falls_back_to_main_engine():
     assert tp.prepare(["Save"], None, {}, log=logs.append) == ["Save"] and "çalışmadı" in logs[0]
 
 
-def test_context_note_lists_lines_before_the_batch_in_game_order():
-    order = ["A", "B", "C", "D"]
+def test_prepare_gives_the_batch_context_its_order_and_ready_lines():
     tp.begin()
-    tp.prepare(["C", "D"], order, {})
-    assert tp.context_note(["C", "D"]).endswith('["A", "B"]')
-    assert tp.context_note(["A"]) == "" and tp.context_note([]) == ""
-    note = speaker_note(["C"], {"C": "Elena"}, "tr")
-    assert "Elena" in note and '["A", "B"]' in note, "konuşmacı ve bağlam aynı notta"
-    assert '["A", "B"]' in speaker_note(["C"], None, "en") and "context only" in speaker_note(["C"], None, "en")
+    tp.prepare(["C", "D"], ["A", "B", "C", "D"], {"B": "Be"})
+    brief = tp.current().brief
+    assert '"A" | "B" → "Be"' in brief.note(["C", "D"])
+    assert brief.note([]) == ""
+    tp.prepare(["D"], ["C", "D"], {})
+    assert brief.order == ["A", "B", "C", "D"], "motorun verdiği tam sıra kısa listeyle ezilmez"
 
 
 def test_short_line_rules():
@@ -332,4 +331,22 @@ def test_partial_translation_cost_question_says_it_is_an_upper_bound(tmp_path, m
     asked.clear()
     run_sync(bridge, "translate")
     assert asked[0].startswith("Bu çeviri")
-    assert app_modern.COST_CONFIRM_USD <= 9.5
+    assert translation_job.COST_CONFIRM_USD <= 9.5
+
+
+def test_lines_already_in_turkish_are_not_sent(tmp_path):
+    import json
+    import text_discovery as td
+    turkish = ["Kapı kilitli, sonra gel.", "Şimdi ne yapacağız?", "Okült Kulübünden bir çocuğa ait."]
+    other = ["Mi, Michelle-san, clothes!!", "Ben! Where are you?", "The café is closed.", "Şhe is gone now.", "Katana", "設定を変更する"]
+    for line in turkish:
+        assert td.already_turkish(line), line
+    for line in other:
+        assert not td.already_turkish(line), line
+    cache, path = {}, tmp_path / "c.json"
+    tp.begin(done_already=td.already_turkish)
+    try:
+        assert tp.prepare(turkish + other, None, cache, path, log=lambda s: None) == other
+    finally:
+        tp.end()
+    assert cache == {t: t for t in turkish} == json.loads(path.read_text(encoding="utf-8"))

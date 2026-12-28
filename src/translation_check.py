@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
+import packed_text
 from languages import lower
 
 # Hedef dilin kendi alfabesi sayılmayan yazı sistemleri
@@ -30,6 +31,7 @@ _SCRIPTS = {
     "thai": re.compile(r"[\u0e00-\u0e7f]"),
     "devanagari": re.compile(r"[\u0900-\u097f]"),
 }
+_CJK_LETTER = re.compile(r"[\u3041-\u309f\u30a1-\u30fa\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff66-\uff6f\uff71-\uff9d]")   # uzatma çizgisi (ー) hariç
 _NATIVE = {"ja": {"cjk"}, "zh-CN": {"cjk"}, "zh-TW": {"cjk"}, "ko": {"cjk"}, "ru": {"cyrillic"}, "uk": {"cyrillic"},
            "bg": {"cyrillic"}, "sr": {"cyrillic"}, "el": {"greek"}, "ar": {"arabic"}, "fa": {"arabic"},
            "he": {"hebrew"}, "th": {"thai"}, "hi": {"devanagari"}}
@@ -39,8 +41,26 @@ _ENGLISH = frozenset("""
 the and you your this that what with have are was were but from she they them his could would should about because
 been here there how into know like only really still then when where why will want don't i'm it's you're can't
 """.split())
+# Çeviri kaynağın aynısıysa daha az kanıt yeter: bu sözcüklerden küçük harfli bir tanesi satırın İngilizce bir cümle
+# olduğunu gösterir ("good for a nap…!"). Hedef dillerde de sözcük olanlar ("a", "be", "on", "an", "no", "her") yoktur.
+_ENGLISH_ANY = _ENGLISH | frozenset("""
+for of to is my it our us if does did done had has yes up out off over under again too very just now some any more most
+much many good bad new old big little get got go going goes came make made take took see saw look looks looking let let's
+give gave say said tell told think thought need feel feels felt keep kept find found help leave left stop wait try use used
+way time day night today tomorrow thing things something nothing anything everything someone everyone one two first last
+next back down away around before after while until without please sorry thank thanks right well sure maybe never always
+ever even other another such than those these who which whose we he him its that's there's what's he's she's we're they're
+i'll you'll we'll i've you've isn't aren't wasn't didn't doesn't won't couldn't wouldn't shouldn't
+""".split())
+ENGLISH = _ENGLISH_ANY
 _WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
+_CONDITION = re.compile(r"\b(?:if|en)\([^()\r\n]*\)")          # RPG Maker seçenek koşulu: "if(s[12])Metin"
 _CODE = re.compile(r"\\[A-Za-z]+\[[^\]]*\]|\\[A-Za-z]+<[^>]*>|<[^<>]*>|\{[^{}]*\}|\[[^\[\]]*\]|%\w+")
+
+
+def has_cjk(text: str) -> bool:
+    """Japonca, Çince ya da Korece harf var mı (süs olarak kullanılan uzatma çizgisi sayılmaz)."""
+    return bool(_CJK_LETTER.search(text))
 
 
 def _english_words(text: str) -> tuple:
@@ -48,15 +68,43 @@ def _english_words(text: str) -> tuple:
     return words, [w for w in words if w in _ENGLISH]
 
 
+def _unchanged_sentence(text: str) -> bool:
+    """Aynen geri dönen satır çevrilmesi gereken bir İngilizce cümle mi? Adlar, sesler ve başlıklar değildir."""
+    plain = _CODE.sub(" ", _CONDITION.sub(" ", text.replace("\u2019", "'")))
+    words = _WORD.findall(plain)
+    if len(words) < 3:
+        return False
+    known = [w for w in words if w.lower() in _ENGLISH_ANY]
+    return any(w.islower() for w in known) and len(known) * 5 >= len(words)
+
+
+def _foreign_script(text: str, allowed: set) -> bool:
+    """Satırın harflerinin en az yarısı hedef dilde kullanılmayan bir alfabeden mi (Rusça, Yunanca, Arapça…). Yüz
+    ifadelerindeki tek tük harf ("(・ω・)", "Σ(°Д°)") sayılmaz."""
+    letters = sum(ch.isalpha() for ch in _CODE.sub(" ", text))
+    return letters >= 3 and any(name not in allowed and name != "cjk" and len(rx.findall(text)) * 2 >= letters
+                                for name, rx in _SCRIPTS.items())
+
+
 def problem(source: str, target: str, target_lang: str = "tr") -> str:
     """Çevirinin kesin bir sorunu varsa kısa açıklaması, yoksa boş metin."""
-    if not target or target_lang.startswith("en"):
+    if not target:
         return ""
+    if packed_text.broken(source, target):
+        return PACKAGE
+    if len(target) > len(source) + 80 and target.count("\n\n") > source.count("\n\n"):
+        return EXTRA_TEXT                      # Hy-MT2 1.8B etiketli satırlarda talimatı da çevirip başa yazıyordu
     allowed = _NATIVE.get(target_lang, set())
+    if target == source and (("cjk" not in allowed and has_cjk(source)) or _foreign_script(source, allowed)):
+        return SOURCE_LANGUAGE
+    if target_lang.startswith("en"):
+        return ""
     seen = set(source)
     for name, rx in _SCRIPTS.items():
         if name not in allowed and any(ch not in seen for ch in rx.findall(target)):
             return "yabancı alfabe karışmış"
+    if target == source and _unchanged_sentence(source):
+        return SOURCE_LANGUAGE
     words, english = _english_words(target)
     if len(words) >= 4 and len(english) >= 2 and len(english) / len(words) >= 0.2:
         _src_words, src_english = _english_words(source)
@@ -66,6 +114,14 @@ def problem(source: str, target: str, target_lang: str = "tr") -> str:
 
 
 SOURCE_LANGUAGE = "kaynak dilde kalmış"
+EXTRA_TEXT = "çeviriye başka metin karışmış"
+PACKAGE = "metnin JSON biçimi bozulmuş"       # oyun bu değeri JSON olarak okur: bozuksa hata verip durur
+
+
+def stale(source: str, cached: Optional[str], target_lang: str = "tr") -> bool:
+    """Önbellekteki eski çeviri kaynak dilde kalmış ya da başka dile / alfabeye kaymış mı: yeniden istenir. Bütün çeviri
+    yolları (genel, Ren'Py, Unity, Unreal) bunu kullanır."""
+    return isinstance(cached, str) and bool(problem(source, cached, target_lang))
 
 
 # ── Bozulmuş sözcükler ("Araba" → "Ereba") ──────────────────────────────────────
@@ -370,10 +426,16 @@ def better_retry(source: str, first: str, second: str, vocabulary: Optional[Voca
     return second if len(garbled(source, second, vocabulary, target_lang)) < worse else first
 
 
+_SENTENCE_CLOSE = re.compile(r"[.!?…。！？][\s\"'”’»)\]♥♡♪☆★~～]*$")
+
+
 def acceptable_retry(source: str, target: str, target_lang: str = "tr") -> bool:
     """İkinci modelin çevirisi alınır mı? Yabancı alfabe hiçbir zaman; İngilizce kaynakta iki model de İngilizce
-    bıraktıysa (şarkı adı, iki dilli metin) alınır, İngilizce olmayan kaynağın İngilizceye çevrilmesi alınmaz."""
+    bıraktıysa (şarkı adı, iki dilli metin) alınır, İngilizce olmayan kaynağın İngilizceye çevrilmesi alınmaz. Noktalamayla
+    biten bir cümle aynen dönmüşse alınmaz: çevrilmiş sayılıp gözden kaçmasın, inceleme listesine düşsün."""
     why = problem(source, target, target_lang)
+    if why and target == source and _SENTENCE_CLOSE.search(source):
+        return False
     return not why or (why == SOURCE_LANGUAGE and len(_english_words(source)[1]) >= 2)
 
 
@@ -467,5 +529,5 @@ def failure_summary(reasons: Dict[str, str], failed: Iterable[str]) -> str:
     return ", ".join(f"{why}: {n}" for why, n in sorted(counts.items(), key=lambda kv: -kv[1]))
 
 
-__all__ = ["problem", "acceptable_retry", "garbled", "changed_names", "better_retry", "Vocabulary", "record", "unreliable",
+__all__ = ["problem", "ENGLISH", "acceptable_retry", "garbled", "changed_names", "better_retry", "Vocabulary", "record", "unreliable",
            "rank", "SOURCE_LANGUAGE", "failure_summary", "Failed", "keep_reasons", "mostly_blocked"]

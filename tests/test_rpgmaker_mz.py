@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 
+import gemini_translate
 import engine_renpy
 from engine_common import protected_content_valid
 from engine_rpgmaker import (PROTECTED_RPGM, extract_texts_mv_mz, join_speaker, speaker_sources, split_speaker,
@@ -82,6 +83,16 @@ def test_rpgmaker_tags_allow_translating_brackets_but_keep_codes():
     assert not ok("%1 took %2 damage!", "%1 hasar aldı!"), "savaş mesajı yer tutucusu korunur"
 
 
+def test_percentages_may_move_in_front_of_the_number():
+    from patch_safety import safe_entry
+    for ok in (lambda s, t: protected_content_valid(s, t, PROTECTED_RPGM), lambda s, t: safe_entry(s, t, PROTECTED_RPGM)):
+        assert ok("Raises speed by 15%.", "Hızı %15 artırır."), "yüzde, %15 yer tutucusu sanılmaz"
+        assert ok("Adds 1.5% or 10 - 20 %.", "%1.5 ya da %10 - 20 ekler.")
+        assert not ok("Raises speed by 15%.", "%1 hızı %15 artırır."), "kaynakta olmayan yer tutucu"
+        assert not ok("Raises speed.", "Hızı %15 artırır.")
+        assert not ok("%1 gains 15% speed.", "%1, %15 hız kazanır."), "oyun bu satırı biçimler: %15 boş yer sanılırdı"
+
+
 def test_gemini_uses_engine_tag_rule_when_given(tmp_path, monkeypatch):
     import providers
 
@@ -93,21 +104,21 @@ def test_gemini_uses_engine_tag_rule_when_given(tmp_path, monkeypatch):
             return False
 
     def urlopen(req, timeout):
-        items = json.loads(json.loads(req.data)["contents"][0]["parts"][0]["text"].split("liste:\n", 1)[1])
+        items = list(json.loads(json.loads(req.data)["contents"][0]["parts"][0]["text"].split("(JSON):\n", 1)[1]).values())
         out = [s.replace("[Axe] A battle axe.", "[Balta] Bir savaş baltası.") for s in items]
         return Resp(json.dumps({"candidates": [{"content": {"parts": [{"text": json.dumps(out)}]}}]}).encode())
 
-    monkeypatch.setattr(engine_renpy.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(engine_renpy, "load_gemini_api_keys", lambda: ["k1"])
-    monkeypatch.setattr(engine_renpy.time, "sleep", lambda s: None)
+    monkeypatch.setattr(gemini_translate.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_keys", lambda: ["k1"])
+    monkeypatch.setattr(gemini_translate.time, "sleep", lambda s: None)
     monkeypatch.setattr(providers, "gemini_model_order", lambda *a: ["gemini-2.5-flash-lite"])
     monkeypatch.setattr(providers, "note_gemini_success", lambda m: None)
-    monkeypatch.setattr(engine_renpy, "_write_cache_file", lambda *a, **k: None)
+    monkeypatch.setattr(gemini_translate, "_write_cache_file", lambda *a, **k: None)
     renpy_cache, rpgm_cache, failed = {}, {}, set()
-    engine_renpy.translate_with_gemini(["[Axe] A battle axe."], renpy_cache, tmp_path / "a.json", "k1", log=lambda s: None,
+    gemini_translate.translate_with_gemini(["[Axe] A battle axe."], renpy_cache, tmp_path / "a.json", "k1", log=lambda s: None,
                                        failed_out=failed)
     assert renpy_cache["[Axe] A battle axe."] == "[Axe] A battle axe." and failed, "Ren'Py kuralı değişmedi: [..] değişkendir"
-    engine_renpy.translate_with_gemini(["[Axe] A battle axe."], rpgm_cache, tmp_path / "b.json", "k1", log=lambda s: None,
+    gemini_translate.translate_with_gemini(["[Axe] A battle axe."], rpgm_cache, tmp_path / "b.json", "k1", log=lambda s: None,
                                        protected=PROTECTED_RPGM)
     assert rpgm_cache["[Axe] A battle axe."] == "[Balta] Bir savaş baltası."
 
@@ -141,8 +152,8 @@ def test_rpgmaker_mz_end_to_end_translates_common_events_and_speakers(tmp_path, 
         cache.update({m: ("Kahraman" if m == "勇者" else f"TR {m}") for m in missing})
         return len(missing)
 
-    monkeypatch.setattr(engine_renpy, "translate_with_gemini", fake_gemini)
-    monkeypatch.setattr(engine_renpy, "load_gemini_api_key", lambda: "k")
+    monkeypatch.setattr(gemini_translate, "translate_with_gemini", fake_gemini)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_key", lambda: "k")
     bridge._select_game(str(game))
     run_sync(bridge, "analyze")
     run_sync(bridge, "translate")
@@ -174,6 +185,7 @@ def test_cached_untranslated_chinese_lines_are_retried(tmp_path, monkeypatch):
     cache_path = bridge._cache_path()
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     cache_path.write_text(json.dumps({"\\pop<1> 哇!": "\\pop<1> 哇!", "Accept": "Accept"}), encoding="utf-8")
+    cache_path.with_suffix(".asked").write_text('["Accept"]', encoding="utf-8")       # daha önce ikinci kez de soruldu
     sent = []
 
     def fake_gemini(missing, cache, cache_path, api_key, **kw):
@@ -181,9 +193,9 @@ def test_cached_untranslated_chinese_lines_are_retried(tmp_path, monkeypatch):
         cache.update({m: f"TR {m}" for m in missing})
         return len(missing)
 
-    monkeypatch.setattr(engine_renpy, "translate_with_gemini", fake_gemini)
-    monkeypatch.setattr(engine_renpy, "load_gemini_api_key", lambda: "k")
+    monkeypatch.setattr(gemini_translate, "translate_with_gemini", fake_gemini)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_key", lambda: "k")
     run_sync(bridge, "analyze")
     run_sync(bridge, "translate")
     assert "\\pop<1> 哇!" in sent, "önbellekte çevrilmeden kalmış Çince satır yeniden denenir"
-    assert "Accept" not in sent, "Latin harfli ve önbellekte kendisiyle kayıtlı satır (ör. ad) yeniden gönderilmez"
+    assert "Accept" not in sent, "bir kez daha sorulup aynen gelen satır yeniden gönderilmez"

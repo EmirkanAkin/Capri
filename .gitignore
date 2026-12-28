@@ -22,3 +22,5 @@ runtime/
 tools/
 *.part
 models_llm/
+models_ocr/
+bench/local/

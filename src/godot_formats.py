@@ -68,18 +68,20 @@ class Pck:
             self._fh.close()
             self._fh = None
 
-    def read(self, name: str) -> bytes:
+    def read(self, name: str, limit: int = 0) -> bytes:
+        """Girdinin içeriği; limit verilirse yalnızca başı."""
         entry = self.entries[name]
+        size = min(entry.size, limit) if limit else entry.size
         if entry.flags & PACK_FILE_ENCRYPTED:
             raise GodotFormatError(f"Şifreli dosya: {name}")
         if self._fh is not None:
             self._fh.seek(entry.offset)
-            data = self._fh.read(entry.size)
+            data = self._fh.read(size)
         else:
             with open(self.path, "rb") as f:
                 f.seek(entry.offset)
-                data = f.read(entry.size)
-        if len(data) != entry.size:
+                data = f.read(size)
+        if len(data) != size:
             raise GodotFormatError(f"Paket kısa: {name}")
         return data
 
@@ -203,6 +205,8 @@ class _Reader:
         self.data, self.pos = data, pos
         self.real = 4                     # 8: kaynak çift duyarlıklı (real_t = double) kaydedilmiş
         self.strings: List[str] = []
+        self.found: Optional[List[Tuple[str, str, int, int]]] = None   # dolduruluyorsa: (kanal, dize, başı, sonu)
+        self.channel = ""
 
     def u32(self) -> int:
         v = struct.unpack_from("<I", self.data, self.pos)[0]
@@ -322,13 +326,18 @@ def _variant(r: _Reader, major: int) -> Any:
     if t == V_DOUBLE:
         return struct.unpack("<d", r.raw(8))[0]
     if t in (V_STRING, V_STRING_NAME) and not (major < 4 and t == V_STRING_NAME):
-        return r.ustr()
+        return _located(r) if t == V_STRING else r.ustr()
     if t == V_DICTIONARY:
         n = r.u32() & 0x7FFFFFFF
         out = {}
+        found, channel = r.found, r.channel
         for _ in range(n):
+            r.found = None                         # anahtarlar metin değildir; değerin kanalı anahtarın adıdır
             k = _variant(r, major)
+            r.found = found
+            r.channel = f"{channel.split('/')[0]}/{k}" if isinstance(k, str) else channel
             out[k] = _variant(r, major)
+        r.channel = channel
         return out
     if t == V_ARRAY:
         n = r.u32() & 0x7FFFFFFF
@@ -343,11 +352,37 @@ def _variant(r: _Reader, major: int) -> Any:
         return list(struct.unpack(f"<{n}i", r.raw(4 * n)))
     if t == V_PACKED_STRING:
         n = r.u32()
-        return [r.ustr() for _ in range(n)]
+        return [_located(r) for _ in range(n)]
     raise GodotFormatError(f"Desteklenmeyen değer türü: {t}")
 
 
-def read_resource(data: bytes) -> Resource:
+def _located(r: _Reader) -> str:
+    start = r.pos
+    text = r.ustr()
+    if r.found is not None:
+        r.found.append((r.channel, text, start, r.pos))
+    return text
+
+
+@dataclass
+class _Header:
+    reader: _Reader
+    type: str
+    major: int
+    importmd: int
+    importmd_at: int
+    externals: int
+    internals: List[Tuple[int, int]]     # (alt kaynağın konumu, bu konumun yazılı olduğu yer)
+
+
+def resource_type(data: bytes) -> str:
+    """İkili kaynağın türü ("Resource": oyunun kendi betikli kaynağı); dosyanın yalnızca başına bakar."""
+    if data[:4] != b"RSRC":
+        return ""
+    return _Reader(data, 24).ustr()
+
+
+def _read_header(data: bytes) -> _Header:
     if data[:4] == b"RSCC":
         raise GodotFormatError("Sıkıştırılmış kaynak (RSCC) desteklenmiyor")
     if data[:4] != b"RSRC":
@@ -356,8 +391,10 @@ def read_resource(data: bytes) -> Resource:
     if r.u32():
         raise GodotFormatError("Büyük endian kaynak desteklenmiyor")
     real64 = r.u32()
-    major, _minor, _fmt = r.u32(), r.u32(), r.u32()
+    major = r.u32()
+    r.u32(), r.u32()             # alt sürüm ve biçim numarası kullanılmaz
     rtype = r.ustr()
+    importmd_at = r.pos
     importmd = r.u64()
     flags = 0
     if major >= 4:
@@ -369,18 +406,27 @@ def read_resource(data: bytes) -> Resource:
     else:
         r.raw(14 * 4)
     r.real = 8 if real64 or flags & 4 else 4       # FORMAT_FLAG_REAL_T_IS_DOUBLE
-    strings = [r.ustr() for _ in range(r.u32())]
-    r.strings = strings
+    r.strings = [r.ustr() for _ in range(r.u32())]
     externals = r.u32()
     for _ in range(externals):
         r.ustr()
         r.ustr()
         if flags & 2:                              # FORMAT_FLAG_UIDS
             r.u64()
-    internals = [(r.ustr(), r.u64()) for _ in range(r.u32())]
+    internals = []
+    for _ in range(r.u32()):
+        r.ustr()
+        at = r.pos
+        internals.append((r.u64(), at))
     if not internals:
         raise GodotFormatError("kaynak boş")
-    main_offset = internals[-1][1]
+    return _Header(r, rtype, major, importmd, importmd_at, externals, internals)
+
+
+def read_resource(data: bytes) -> Resource:
+    head = _read_header(data)
+    r, major = head.reader, head.major
+    main_offset = head.internals[-1][0]
     r.pos = main_offset
     main_type = r.ustr()
     count = r.u32()
@@ -392,8 +438,46 @@ def read_resource(data: bytes) -> Resource:
         value = _variant(r, major)
         props.append((name, value, start, r.pos))
     tail = data[r.pos:]
-    writable = len(internals) == 1 and externals == 0 and tail == b"RSRC" and (importmd == 0 or importmd < main_offset)
-    return Resource(data, main_type or rtype, major, strings, main_offset, props_start, props, writable)
+    writable = len(head.internals) == 1 and head.externals == 0 and tail == b"RSRC" \
+        and (head.importmd == 0 or head.importmd < main_offset)
+    return Resource(data, main_type or head.type, major, r.strings, main_offset, props_start, props, writable)
+
+
+@dataclass
+class Layout:
+    """Kaynaktaki bütün dizelerin yeri ve dosyada yazılı mutlak konumlar (dize boyu değişince kaydırılır)."""
+    strings: List[Tuple[str, str, int, int]]        # (kanal, dize, başı, sonu); yer uzunluk alanını da kapsar
+    offsets: List[Tuple[int, int]]                  # (değer, yazılı olduğu yer)
+
+
+def resource_layout(data: bytes) -> Layout:
+    """Oyunun kendi betikli kaynağındaki (alt kaynaklar dahil) dizeler."""
+    head = _read_header(data)
+    r = head.reader
+    r.found = strings = []
+    for offset, _at in head.internals:
+        r.pos = offset
+        if r.ustr() != "Resource":                 # motorun kendi alt kaynağı (doku, malzeme…)
+            continue
+        for _ in range(r.u32()):
+            r.channel = _name(r)
+            _variant(r, head.major)
+    offsets = list(head.internals) + ([(head.importmd, head.importmd_at)] if head.importmd else [])
+    return Layout(strings, offsets)
+
+
+def replace_strings(data: bytes, layout: Layout, new: Dict[Tuple[int, int], str]) -> bytes:
+    """Verilen yerlerdeki dizeleri değiştirir ve dosyadaki konumları kaydırır."""
+    out, last, moved = bytearray(), 0, []
+    for (start, end), text in sorted(new.items()):
+        raw = _enc_ustr(text)
+        out += data[last:start] + raw
+        last = end
+        moved.append((start, len(raw) - (end - start)))
+    out += data[last:]
+    for value, at in layout.offsets:
+        struct.pack_into("<Q", out, at, value + sum(delta for start, delta in moved if start < value))
+    return bytes(out)
 
 
 def _enc_ustr(s: str) -> bytes:

@@ -9,6 +9,7 @@ from test_ui_languages import DEMO, EDITOR, PAGES
 # Görünen her metnin rengi ile arkasındaki ilk dolu zeminin kontrastı (WCAG). Devre dışı düğmeler ve süs yazıları hariç.
 CONTRAST = r"""
 (() => {
+  document.getAnimations().forEach((a) => { if (a instanceof CSSTransition) a.finish(); });   // yavaş makinede yarım renk ölçülmesin
   const parse = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(",").map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; };
   const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };

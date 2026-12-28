@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import rpgm_plugin_meta as pm
-from engine_rpgmaker import extract_texts_mv_mz, write_translations_mv_mz
+from engine_rpgmaker import extract_texts_mv_mz, note_translations, write_translations_mv_mz
 
 PLUGIN = """/*:
  * @param triggerButton
@@ -149,3 +149,84 @@ def test_long_translation_gets_extra_message_page(tmp_path):
     assert " ".join(texts[:-1]).split()[:5] == long.split()[:5] and texts[-1] == lines[2]
     import text_fit
     assert all(text_fit.rpgm_width(t) <= max(text_fit.rpgm_width(x) for x in lines) for t in texts)
+
+
+WINDOWS = """/*:
+ * @command Show
+ * @arg text:json
+ * @type note
+ * @arg caption
+ * @type multiline_string
+ * @arg style:struct
+ * @type struct<Style>
+ * @arg onOpen:func
+ * @type note
+ */
+/*~struct~Style:
+ * @param Help Text:json
+ * @type note
+ */
+"""
+
+
+def _windows(tmp_path: Path, args: list) -> Path:
+    data = _game(tmp_path, {})
+    for path in data.glob("*.json"):
+        path.unlink()
+    (data.parent / "js" / "plugins" / "Windows.js").write_text(WINDOWS, encoding="utf-8")
+    entry = {"name": "Windows", "status": True, "description": "", "parameters": {}}
+    (data.parent / "js" / "plugins.js").write_text("var $plugins =\n[\n" + json.dumps(entry) + "\n];\n", encoding="utf-8")
+    commands = [{"code": 357, "indent": 0, "parameters": ["Windows", "Show", "", a]} for a in args]
+    events = [None, {"id": 1, "name": "", "list": commands + [{"code": 657, "indent": 0, "parameters": ["Text = Hello there, friend."]}]}]
+    (data / "CommonEvents.json").write_text(json.dumps(events, ensure_ascii=False), encoding="utf-8")
+    return data
+
+
+def _shown(data: Path) -> list:
+    return [c["parameters"][3] for c in json.loads((data / "CommonEvents.json").read_text(encoding="utf-8"))[1]["list"] if c["code"] == 357]
+
+
+def test_text_stored_as_quoted_json_stays_valid(tmp_path):
+    """RPG Maker MZ `note` türü yazıyı tırnaklı JSON olarak saklar, eklenti JSON.parse ile okur. Yazı paketinden çıkarılıp
+    çevrilir, aynı biçimde geri konur: modelin satır sonu, tırnağı ya da ters bölüsü oyunu "SyntaxError" ile durdurmaz."""
+    line, help_text = "\\C[14]Let's go back to \\C[0]my room,\nplease.", 'The "old" key opens the gate.'
+    data = _windows(tmp_path, [{"text:json": json.dumps(line), "caption": '"Welcome home" she said.',
+                                "style:struct": json.dumps({"Help Text:json": json.dumps(help_text)}),
+                                "onOpen:func": json.dumps("// Declare Constants\nconst id = arguments[0];\nreturn id;")}])
+    before = _shown(data)[0]
+    assert {t.original for t in extract_texts_mv_mz(data, log=lambda m: None)} == {line, help_text, '"Welcome home" she said.'}
+    tr = {line: '\\C[14]Odama \\C[0]"hemen"\ndönelim.\t', help_text: 'Kapıyı "eski"\nanahtar açar.', '"Welcome home" she said.': '"Hoş geldin" dedi.'}
+    write_translations_mv_mz(data, tr, log=lambda m: None)
+    now = _shown(data)[0]
+    assert json.loads(now["text:json"]) == tr[line] and now["caption"] == '"Hoş geldin" dedi.'
+    assert json.loads(json.loads(now["style:struct"])["Help Text:json"]) == tr[help_text]
+    assert now["onOpen:func"] == before["onOpen:func"]
+
+
+def test_a_valid_json_value_never_becomes_invalid(tmp_path):
+    data = _windows(tmp_path, [{"caption": '"Welcome home, my friend."'}])
+    write_translations_mv_mz(data, {'"Welcome home, my friend."': '"Eve hoş\ngeldin."'}, log=lambda m: None)
+    assert _shown(data)[0]["caption"] == '"Welcome home, my friend."'
+
+
+def test_dialogue_that_mentions_code_words_is_still_dialogue(tmp_path):
+    talk = ["Is this...\nokay?", "In return...\nyou can help me.", "Good morning!\nYou're the new\nvolunteer, right?",
+            "Y-Yeah...", "Um... Emma-san?", "Doing something like this."]
+    code = ["return this.value", "const a = new Window_Base(rect);", "$gameVariables.value(3)", "\\V[8]", "a == b ? 1 : 2"]
+    data = _windows(tmp_path, [{"text:json": json.dumps(t)} for t in talk + code])
+    assert {t.original for t in extract_texts_mv_mz(data, log=lambda m: None)} == set(talk)
+
+
+def test_old_quoted_translations_are_reused(tmp_path):
+    quoted = {t: json.dumps(t) for t in ("\\C[2]Go home.\nNow!", "\\C[2]Stay here.", "Wait for me.")}
+    a, b, c = quoted
+    cache = {quoted[a]: '"\\C[2]Eve git.\nHemen!"', quoted[b]: '"Burada kal."', quoted[c]: quoted[c]}
+    assert note_translations(list(quoted), cache) == {a: "\\C[2]Eve git.\nHemen!"}, "kodu kaybolan ve çevrilmemiş olan alınmaz"
+
+
+def test_coverage_reads_plugin_text_and_skips_the_editor_summary(tmp_path):
+    import rpgm_coverage
+    data = _windows(tmp_path, [{"text:json": json.dumps("The bridge is closed tonight.")}])
+    assert rpgm_coverage.coverage(data)[0] == 1
+    write_translations_mv_mz(data, {"The bridge is closed tonight.": "Köprü bu gece kapalı."}, log=lambda m: None)
+    assert rpgm_coverage.coverage(data)[0] == 0

@@ -2,6 +2,26 @@
 {0}, {1}… değişken yerleridir; çeviride aynen korunmalıdır."""
 
 EN = {
+    # ── Yarıda kalan iş, yazılamayan dosyalar, kaydedilmemiş düzeltmeler ────
+    "Yarıda kalan iş geri alındı": "Interrupted work was undone",
+    "Önceki işlem bitmeden Capri ya da bilgisayar kapanmış. Oyunun dosyaları işlemden önceki hâline döndü; kaldığın yerden devam edebilirsin.":
+        "Capri or the computer shut down before the last operation finished. The game's files are back to how they were before it; you can carry on.",
+    "Yarıda kalan iş geri alınamadı": "Interrupted work couldn't be undone",
+    "Oyunun dosyaları kullanımda ya da yazmaya kapalı. Oyunu kapatıp Capri'de yeniden aç; geri alma o zaman tamamlanır.":
+        "The game's files are in use or write-protected. Close the game and open it again in Capri to finish undoing.",
+    "{0} dosya yazılamadı": "{0} files couldn't be written",
+    "{0} ve {1} dosya daha. Oyun açıksa kapat ve yeniden dene; çeviriler hazır, yeniden ödenmez.":
+        "{0} and {1} more files. Close the game if it's running and try again; the translations are ready and won't be charged again.",
+    "{0}. Oyun açıksa kapat ve yeniden dene; çeviriler hazır, yeniden ödenmez.":
+        "{0}. Close the game if it's running and try again; the translations are ready and won't be charged again.",
+    "{0} dosyanın hiçbiri yazılamadı. Oyun açıksa kapat ve tekrar dene; çeviriler hazır, yeniden ödenmez.":
+        "None of the {0} files could be written. Close the game if it's running and try again; the translations are ready and won't be charged again.",
+    "{0} satır yazıldı, {1} dosya yazılamadı": "{0} lines written, {1} files couldn't be written",
+    "Bazı dosyalar yazılamadı": "Some files couldn't be written", "Eksik yazıldı": "Partly written",
+    "Yeniden dene": "Retry", "Projeye git": "Go to project",
+    "{0} düzeltme kaydedilmedi": "{0} edits aren't saved",
+    "Kaydetmeden geçersen bu satırlar eski hâline döner.": "If you leave without saving, these lines go back to how they were.",
+    "Kaydetme": "Don't save",
     # ── Genel gezinme ve düğmeler ───────────────────────────────────────────
     "Stüdyo": "Studio", "Kütüphane": "Library", "Çeviri Editörü": "Translation Editor", "Çeviri editörü": "Translation editor",
     "Yedekler": "Backups", "Araçlar": "Tools", "Sözlük": "Glossary", "Metin Çevirici": "Text Translator",
@@ -75,7 +95,7 @@ EN = {
 
     # ── Analiz paneli ──────────────────────────────────────────────────────
     "Oyun motoru": "Game engine", "Çevrilecek metin": "Text to translate", "Hazır çeviri": "Ready translations",
-    "Tahmini süre": "Estimated time", "Türkçe harfler": "Turkish letters", "Oyunun fontu destekliyor": "The game's font supports them",
+    "Tahmini süre": "Estimated time", "Oyunun fontu destekliyor": "The game's font supports them",
     "Önbellekte; tekrar ücret ödemezsin": "Cached; you won't pay again", "Bu motorla henüz çevrilmiş satır yok":
         "No lines translated with this engine yet",
     "Tüm satırlar önbellekte": "All lines are cached",
@@ -90,8 +110,11 @@ EN = {
     "{0} betik dosyası": "{0} script files", "{0} betik dosyası bulundu.": "{0} script files found.",
     "{0} .rpy / {1} .rpyc betik dosyası, {2} RPA arşivi": "{0} .rpy / {1} .rpyc script files, {2} RPA archives",
     "Çevrilebilir metin: {0} satır ({1} benzersiz)": "Translatable text: {0} lines ({1} unique)",
-    "Lokalizasyon varlığı: {0}": "Localization assets: {0}", "Mevcut Türkçe çeviri dosyası: {0}": "Existing translation files: {0}",
+    "Lokalizasyon varlığı: {0}": "Localization assets: {0}", 
     "Maliyet: {0} (fiyatlar değişebilir)": "Cost: {0} (prices may change)",
+    "yaklaşık {0} $": "about ${0}", "1 sentten az": "less than 1 cent",
+    "ücretsiz kotada 0 $, ücretli anahtarda yaklaşık {0} $": "$0 on the free quota, about ${0} with a paid key",
+    "ücretsiz kotada 0 $, ücretli anahtarda 1 sentten az": "$0 on the free quota, less than 1 cent with a paid key",
     "Oyunda daha önce yapılmış {0} çeviri dosyaları var; mevcut çalışmanın üzerine devam edilir.":
         "The game already has {0} translation files; work continues on top of them.",
     "{0} fontta {1} harfleri eksik. Capri çeviride otomatik font yaması uygular.":
@@ -144,9 +167,13 @@ EN = {
     "Yapılan çeviriler kaybolmadı. Tekrar dene; sürerse aşağıdaki ayrıntıyı bize ilet.":
         "No translations were lost. Try again; if it keeps happening, send us the details below.",
     "API anahtarı kabul edilmedi": "API key was rejected",
-    "Anahtar yanlış, süresi dolmuş ya da yetkisiz olabilir. Sağlayıcılar sayfasından kontrol et.":
-        "The key may be wrong, expired or unauthorized. Check it on the Providers page.",
     "API kotası doldu": "API quota exhausted",
+    "Hesap bakiyesi ya da harcama sınırı doldu": "Account balance or spending limit used up",
+    "Sağlayıcının sitesinden bakiyeni ve harcama sınırını kontrol et ya da başka bir motor seç; çeviriler kaybolmadı.": "Check your balance and spending limit on the provider's site, or pick another engine; no translations were lost.",
+    "Seçili model bulunamadı": "Selected model not found",
+    "Model kapanıyor": "Model shutting down",
+    "{0} kapatıldı; yerine {1} kullanılıyor.": "{0} was shut down; {1} is used instead.",
+    "{0} şu tarihte kapanıyor: {1}. O günden sonra {2} kullanılacak.": "{0} shuts down on {1}. After that, {2} will be used.",
     "Kullanım sınırı doldu. Biraz bekleyip devam et ya da başka bir anahtar ekle; çeviriler kaybolmadı.": "Usage limit reached. Wait a bit and continue, or add another key; no translations were lost.",
     "İnternet bağlantısı kurulamadı": "Couldn't connect to the internet",
     "Bağlantını kontrol edip kaldığın yerden devam et. Yapılan çeviriler kaybolmadı.":
@@ -182,8 +209,6 @@ EN = {
     "{0} satırın hiçbiri çevrilemedi: çeviri sağlayıcısının içerik filtresi metinleri engelledi. Başka bir sağlayıcı seçip tekrar dene.":
         "None of the {0} lines could be translated: the translation provider's content filter blocked the texts. Choose another provider and try again.",
     "{0} satırın hiçbiri çevrilemedi. API anahtarını ve kotanı kontrol edip tekrar dene.": "None of the {0} lines could be translated. Check your API key and quota, then try again.",
-    "Gemini API anahtarı yok. Sağlayıcılar sayfasından ekleyin.": "No Gemini API key. Add one on the Providers page.",
-    "{0} API anahtarı yok. Sağlayıcılar sayfasından ekleyin.": "No {0} API key. Add one on the Providers page.",
     "{0} yalnızca Türkçeye çevirebilir.": "{0} can only translate into Turkish.",
     "{0} yalnızca İngilizce → Türkçe çeviri yapabilir.": "{0} can only translate English → Turkish.",
     "Kaynak dil “Otomatik” ya da hedef listesinde değil.": "The source language is “Auto” or not in the target list.",
@@ -267,7 +292,6 @@ EN = {
     "Metinler .pak paketlerinde. Açmak için açık kaynak repak aracı (github.com/trumank/repak, ~2 MB) indirilsin mi? Oyun dosyalarına dokunulmaz; çeviri ayrı bir yama paketi olur.": "The text is inside .pak files. Download the open-source repak tool (github.com/trumank/repak, ~2 MB) to open them? Game files are not touched; the translation becomes a separate patch package.",
     "Metinler .pak içinde yok; oyun IoStore (.utoc) kullanıyor. Okumak için açık kaynak retoc aracı (github.com/trumank/retoc, ~3 MB) indirilsin mi? Oyun dosyalarına dokunulmaz.": "The text isn't in the .pak files; the game uses IoStore (.utoc). Download the open-source retoc tool (github.com/trumank/retoc, ~3 MB) to read it? Game files are not touched.",
     "Paketler AES ile şifreli. Anahtarı Sözlük → Bu oyun sekmesindeki 'AES anahtarı' alanına girip tekrar dene.": "The packages are AES-encrypted. Enter the key in Glossary → This game → 'AES key' and try again.",
-    "Paketlerde kaynak dilde (.locres) metin bulunamadı.": "No source-language (.locres) text found in the packages.",
     "Bu oyunda çevrilebilir .locres metni bulunamadı.": "No translatable .locres text found in this game.",
     "Yama paketi oluşturuluyor": "Building the patch package", "Yama paketi eklendi": "Patch package added",
     "{0} · Paks/~mods klasörüne yazıldı. Kaldırmak için bu dosyayı silmen yeterli.": "{0} · written to Paks/~mods. Delete this file to remove it.",
@@ -304,7 +328,7 @@ EN = {
     "Altyazılar için: alan izlenir, metin değiştikçe çevrilir.": "For subtitles: the area is watched and re-translated as text changes.",
     "Ekran çevirisi motoru": "Screen translation engine",
     "En hızlısı OPUS (~50 ms); Gemini daha doğal (~1 sn).": "OPUS is fastest (~50 ms); Gemini is more natural (~1 s).",
-    "Canlı yenileme aralığı ·": "Live refresh interval ·", "Sabit çeviri penceresi": "Pinned translation window",
+    "Canlı yenileme aralığı ·": "Live refresh interval ·", 
     "Alanın altında": "Below the area", "Orijinalin üstünde": "Over the original", "Seçim ekranında": "On the selection screen",
     "Kısayollar": "Shortcuts", "Kısayollar ve ayarlar": "Shortcuts and settings", 
     "Tuş kombinasyonuna bas…": "Press a key combination…", "Kısayol kutusuna tıklayıp yeni tuş kombinasyonuna bas.":
@@ -316,8 +340,6 @@ EN = {
     "Canlı çeviri açık": "Live translation on", "OCR {0} ms · çevriliyor…": "OCR {0} ms · translating…", "OCR {0} ms": "OCR {0} ms",
     "Ekran yakalanamadı": "Couldn't capture the screen", "Ekran çevirisi kullanılamıyor": "Screen translation unavailable",
     "Oyun “özel tam ekran”daysa pencere çizilemez; “kenarlıksız” modda çalıştır.": "In “exclusive fullscreen” no window can be drawn on top; run the game “borderless”.",
-    "Windows'un yerleşik OCR'ı kullanılır; indirme gerekmez.": "Uses Windows' built-in OCR; nothing to download.",
-    "Daha iyi tanıma için Windows'a İngilizce dil paketini ekle.": "For better recognition, add the English language pack to Windows.",
     "Çeviri pencereleri ekran yakalamaya görünmez; Capri kendi yazısını okumaz.": "Translation windows are invisible to screen capture; Capri never reads its own text.",
     "{0}×{1} piksellik alan izleniyor. Kapatmak için {2} veya penceredeki ✕.": "Watching a {0}×{1} px area. Close with {2} or the ✕ on the window.",
     "alan seç ve çevir ·": "select area and translate ·", "alanı sabitle / kaldır (Ekran Çevirisi sayfasından değiştirilebilir).":
@@ -327,7 +349,7 @@ EN = {
     # ── Sağlayıcılar ve modeller ───────────────────────────────────────────
     "Bir motor seç ve ayarla. API anahtarları Windows'ta şifreli saklanır.": "Pick an engine and set it up. API keys are stored encrypted in Windows.",
     "API anahtarı": "API key", "API anahtarları (her satıra bir tane)": "API keys (one per line)", "Sunucu adresi": "Server address",
-    "Yerel sunucu": "Local server", "Sağlayıcı ayarları kaydedildi": "Provider settings saved", "Sağlayıcılara git": "Go to Providers",
+    "Yerel sunucu": "Local server", "Sağlayıcı ayarları kaydedildi": "Provider settings saved", 
     "{0} varsayılan motor yapıldı": "{0} set as the default engine", "Hazır · {0} anahtar": "Ready · {0} keys",
     "Otomatik (önerilen)": "Auto (recommended)",
     "Hızlı ve doğal çeviri. Birden fazla anahtar paralel kullanılır; kotası dolan modelden sonrakine geçilir.": "Fast, natural translation. Multiple keys are used in parallel; when a model hits its quota, the next one takes over.",
@@ -376,15 +398,16 @@ EN = {
     "Yeni sürüm çıkınca Capri haber verir ve tek tıkla günceller; ayarların korunur.": "Capri tells you when a new version is out and updates with one click; your settings are kept.",
 
     # ── Sürüm notları (WHATS_NEW) ──────────────────────────────────────────
-    "Oyun güncellendikten sonra çeviri yeni sürüme sorunsuz yeniden uygulanıyor": "Translations can be reapplied to a game after it has been updated",
-    "Denemeden sonra devam ederken satırlar iki kez çevrilmiyor": "Lines are no longer translated twice when you continue after a trial",
-    "Elektrik kesintisi, dolu disk ya da açık oyun dosyaları yarım bırakmıyor": "A power cut, a full disk or a running game no longer leaves files half-written",
-    "Dosya seçerek çeviri: yalnızca istediğin bölüm, harita ya da sahne": "Translate only the chapters, maps or scenes you choose",
-    "Bulut motorlarında paralel istekler: büyük oyunlar daha hızlı çevriliyor": "Parallel requests for cloud engines: large games translate faster",
-    "Bozuk sözcükler ve başka dilde kalan satırlar yakalanıp yeniden çevriliyor": "Garbled words and lines left in another language are caught and retranslated",
-    "Editör: geri alma geçmişi ve sözlük terimini kaybeden satırları toplu düzeltme": "Editor: undo history and bulk fixes for lines that lost a glossary term",
-    "Ekran çevirisi: altyazı alanı önizlemede ayarlanıyor ve hatırlanıyor": "Screen translation: the subtitle area is adjusted in a preview and remembered",
-    "RPG Maker: metinler oyunun yazı tipiyle ölçülüp pencereye sığdırılıyor": "RPG Maker: text is measured with the game's own font so it fits the window",
+    "Claude, OpenAI ve DeepSeek yeni modellere geçti; kapanacak model önceden bildiriliyor": "Claude, OpenAI and DeepSeek use their new models; you're warned before a model shuts down",
+    "Arada İngilizce kalan kısa satırlar ve tek sözcükler de çevriliyor": "Short lines and single words that used to stay in English are translated too",
+    "Model konuşanı, karakterleri ve komşu satırları görüyor: çeviriler daha tutarlı": "The model sees the speaker, characters and nearby lines, so translations are more consistent",
+    "Oyunun yeni sürümü başka klasörde olsa da eski çevirin kullanılıyor": "Your earlier translation is reused even if the game's new version is in another folder",
+    "Oyunlar İngilizceye de çevrilebiliyor": "Games can now be translated into English too",
+    "RPG Maker 2000 / 2003 desteği; Unity ve Godot'ta daha çok dosya çevriliyor": "RPG Maker 2000 / 2003 support; more files are translated in Unity and Godot",
+    "Analiz, neyin neden çevrilemediğini de gösteriyor": "The analysis also shows what can't be translated, and why",
+    "Ekran çevirisi akan yazıyı bekliyor ve çeviriyi yazının üstünde gösterebiliyor": "Screen translation waits for scrolling text and can show the translation over the original",
+    "Yarı fiyatına toplu çeviri ve daha iyi yerel modeller (Hy-MT3)": "Batch translation at half price, and better local models (Hy-MT3)",
+    "Hazırlık yarıda kesilirse oyun, Capri'de yeniden açılınca onarılıyor": "If preparation is interrupted, the game is repaired when you open it in Capri again",
 
     # ── Rehber ─────────────────────────────────────────────────────────────
     "1 · Oyunu ekle": "1 · Add the game", "2 · Motoru seç": "2 · Choose the engine", "3 · Çevir, durdur, devam et": "3 · Translate, stop, continue",
@@ -425,18 +448,13 @@ EN = {
     "Otomatik düzeltilecek": "Will be fixed automatically", "Bilinmiyor": "Unknown", "Destekleniyor": "Supported",
     "Font: Türkçe karakter uyumlu": "Font: supports Turkish characters",
     "Font: eksik karakterler {0}": "Font: missing characters {0}",
-    "Font: {0} uyumlu, {1} Türkçe karakter eksik": "Font: {0} compatible, {1} missing Turkish characters",
-    "Font: {0} uyumlu, {1} Türkçe karakter eksik (otomatik font yaması uygulanacak)":
-        "Font: {0} compatible, {1} missing Turkish characters (an automatic font patch will be applied)",
     "Metinler dosyalarda açık değil; çeviri oyun içinde BepInEx ile gösterilir (BepInEx kurulu).": "The text isn't readable in the files; the translation is shown in-game via BepInEx (BepInEx is installed).",
     "Metinler dosyalarda açık değil; çeviri oyun içinde BepInEx ile gösterilir (kurulumda iznin istenir).": "The text isn't readable in the files; the translation is shown in-game via BepInEx (you'll be asked before installing).",
     "Oyunun fontunda {0} yok; bu harfler en yakın harfle yazılır (ğ→g, ş→s, ı→i).": "The game's font lacks {0}; those letters are written as the closest letter (ğ→g, ş→s, ı→i).",
     "Oyunun fontunda bazı Türkçe harfler yok; bu harfler oyunda boş ya da farklı görünebilir.":
         "The game's font lacks some Turkish letters; they may appear blank or different in the game.",
     "Metinler .pak paketlerinde; çeviri başlarken repak aracı (~2 MB) için izin istenir.": "The text is in .pak files; you'll be asked to allow the repak tool (~2 MB) when translation starts.",
-    "Metinler .pak içinde bulunamadı. IoStore kapsayıcılarında da yok.": "No text was found in the .pak files, nor in the IoStore containers.",
     "Metinler .pak içinde yok; oyun IoStore kullanıyorsa retoc aracı (~3 MB) için izin istenir.": "The text isn't in the .pak files; if the game uses IoStore, you'll be asked to allow the retoc tool (~3 MB).",
-    "Paketlerde kaynak dilde metin bulunamadı.": "No text in the source language was found in the packages.",
     "Metinler .pak içinden okundu; çeviri Paks/~mods altına yama paketi olarak yazılır.":
         "The text was read from the .pak files; the translation is written as a patch package under Paks/~mods.",
     "Paketler AES ile şifreli. Oyunun AES anahtarını Sözlük → Bu oyun sekmesine girip yeniden analiz et.":
@@ -490,6 +508,15 @@ EN = {
     "Alan izleniyor…": "Watching the area…",
     "Windows'ta OCR dil paketi yüklü değil (Ayarlar > Dil > dil ekle).":
         "No OCR language pack is installed in Windows (Settings > Language > add a language).",
+    "{0} dil paketi yüklü değil": "The {0} language pack isn't installed",
+    "Windows OCR bu dildeki yazıları okuyamaz. Ekran çevirisinin çalışması için paketi yükle, sonra Capri'yi yeniden aç.":
+        "Windows OCR can't read text in this language. Install the pack for screen translation to work, then reopen Capri.",
+    "Yazılar aynı alfabedeki başka bir paketle okunuyor; harf hataları olabilir. Paketi yüklersen daha doğru okunur.":
+        "Text is being read with another pack for the same alphabet, so some letters may be wrong. Installing the pack makes reading more accurate.",
+    "Windows dil ayarlarını aç": "Open Windows language settings",
+    "{0} yazıları okunamayacak": "Text in {0} can't be read",
+    "Bu dilin Windows OCR paketi yüklü değil. Windows Ayarlar > Saat ve dil > Dil ve bölge > Dil ekle ile yükleyip Capri'yi yeniden aç.":
+        "The Windows OCR pack for this language isn't installed. Add it in Windows Settings > Time & language > Language & region > Add a language, then reopen Capri.",
     "Windows OCR kullanılamıyor: {0}": "Windows OCR is unavailable: {0}",
     "Ollama (yerel LLM)": "Ollama (local LLM)", "Ollama LLM (doğal çeviri)": "Ollama LLM (natural translation)", "OPUS hızlı": "OPUS fast",
 
@@ -526,15 +553,14 @@ EN = {
     "İndiriliyor: {0}": "Downloading: {0}",
     "{0} indirilemedi! İnternet bağlantınızı kontrol edin: {1}": "Couldn't download {0}. Check your internet connection: {1}",
     "Gemini API anahtarı yok.": "No Gemini API key.", "safetensors dosyası üretilemedi.": "The safetensors file couldn't be created.",
-    "Gemini API Anahtarı bulunamadı! 'API ve Ajanlar' sekmesinden ekleyin.": "No Gemini API key found. Add one on the Providers page.",
     "{0}: yanıt okunamadı ({1})": "{0}: couldn't read the response ({1})",
-    "OPUS modeli eksik ({0}/{1} dosya). 'Yerel Modeller' sekmesinden indirin.":
-        "OPUS model is missing ({0}/{1} files). Download it from the Local Models page.",
-    "NLLB-200 modeli eksik ({0}/{1} dosya). 'Yerel Modeller' sekmesinden indirin.":
-        "NLLB-200 model is missing ({0}/{1} files). Download it from the Local Models page.",
     "OPUS Çeviri Hatası: {0}": "OPUS translation error: {0}", "NLLB-200 Çeviri Hatası: {0}": "NLLB-200 translation error: {0}",
     "Gemini günlük kotası (RESOURCE_EXHAUSTED) tüm anahtarlarda doldu.":
         "The daily Gemini quota (RESOURCE_EXHAUSTED) is used up on all keys.",
+    "Benzer satır": "Similar line",
+    "Oyundaki benzer satır": "Similar line in the game",
+    "Çevrilmeden gelen {0} satır bir kez daha isteniyor…": "Asking again for {0} lines that came back untranslated…",
+    "Kaynak dil: {0} (otomatik algılandı)": "Source language: {0} (detected automatically)",
     "Çevrilemeyen {0} satır bir kez daha deneniyor…": "Retrying {0} lines that couldn't be translated…",
     "Gemini geç yanıt veriyor; başka bir modelle deneniyor.": "Gemini is responding slowly; trying another model.",
     "Gemini hız sınırına takıldı; birkaç saniye bekleyip devam ediyor.": "Gemini hit its rate limit; continuing after a few seconds.",
@@ -602,7 +628,6 @@ EN = {
     '{0} indiriliyor': 'Downloading {0}',
     'Model indirildi': 'Model downloaded',
     '{0} yalnızca çeviri yapar; kalite editörü için sohbet modeli gerekir.': '{0} only translates; the quality editor needs a chat model.',
-    "Ollama açık ama model yok. Sağlayıcılar → Ollama'dan bir çeviri modeli indir.": "Ollama is running but has no models. Download a translation model in Providers → Ollama.",
     "Ollama programıyla çalışan yerel modeller. Ollama kurulu ve açık olmalı.": "Local models running through the Ollama app. Ollama must be installed and running.",
     'Ekran kartına önerilen': 'Recommended for your GPU',
     'Kullan': 'Use',
@@ -625,7 +650,6 @@ EN = {
     'Yerel model (dahili)': 'Local model (built-in)',
     '{0} indirilmemiş. Yerel Modeller sayfasından tek tıkla indirebilirsin (Ollama gerekmez).': "{0} isn't downloaded. You can download it from the Local Models page in one click (no Ollama needed).",
     'Yerel model hazır': 'Local model ready',
-    "{0} indirildi. Kullanmak için Sağlayıcılar → Yerel model.": "{0} downloaded. To use it, go to Providers → Local model.",
     'Yerel model ortamı (llama.cpp) indiriliyor': 'Downloading the local model runtime (llama.cpp)',
     'Yerel model hatası: {0}': 'Local model error: {0}',
     '{0} çalışıyor ({1} ms): {2}': '{0} is working ({1} ms): {2}',
@@ -716,11 +740,14 @@ EN = {
     "Hata bildirirken bu dosyayı ekle. API anahtarları içermez.": "Attach this file when reporting a bug. It contains no API keys.",
     # ── yeni metinler ──
     "İndirme yarım kaldı ({0} / {1} bayt). İnternet bağlantını kontrol edip tekrar dene.": "The download was incomplete ({0} / {1} bytes). Check your internet connection and try again.",
-    "İndirilen paketin SHA-256 özeti GitHub'daki ile uyuşmuyor; paket kurulmadı. Tekrar dene.": "The downloaded package's SHA-256 doesn't match the one on GitHub; it was not installed. Try again.",
+    "Yarım kalan dosya silindi; istediğinde yeniden indirebilirsin.": "The incomplete file was deleted; you can download it again whenever you like.",
+    "Güvenli olmayan indirme adresi: {0}": "Unsafe download address: {0}",
+    "{0} için SHA-256 özeti yok; güvenlik nedeniyle indirilmedi.": "There is no SHA-256 checksum for {0}; it was not downloaded for security reasons.",
+    "Beklenenden büyük yanıt: {0}": "The response was larger than expected: {0}",
+    "{0} doğrulanamadı (eksik ya da bozuk indi); kurulmadı. Tekrar dene.": "{0} couldn't be verified (incomplete or damaged download); it was not installed. Try again.",
+    "API anahtarı şifresiz (http) bağlantıyla gönderilmedi. Sunucu adresini https:// ile yaz.": "The API key was not sent over an unencrypted (http) connection. Enter the server address with https://.",
     "İndirilen paket bozuk; kurulmadı. Tekrar dene.": "The downloaded package is damaged; it was not installed. Try again.",
     # ── yeni metinler ──
-    "İndirilen yazı tipi GitHub'daki dosyayla uyuşmuyor; eklenmedi. Tekrar dene.": "The downloaded font doesn't match the file on GitHub; it was not added. Try again.",
-    "İndirilen dosya bir yazı tipi değil; eklenmedi.": "The downloaded file is not a font; it was not added.",
     # ── yeni metinler ──
     "{0} satır orijinal bırakıldı": "{0} lines kept in the original",
     "Bu çeviri satırları oyunun Ren'Py'sinde derleme hatası verdi; oyun bozulmasın diye orijinal metin kullanıldı. Editörde turuncu görünürler.": "These translated lines caused compile errors in the game's Ren'Py, so the original text was kept to avoid breaking the game. They're shown in orange in the editor.",
@@ -793,7 +820,7 @@ EN = {
     "JSON ve altyazı dosyaları": "JSON and subtitle files",
     "Kendi motorunu kullanan oyunların JSON dosyalarını ve .srt / .vtt / .ass altyazılarını çevir; anahtarlar, zaman kodları ve biçim etiketleri korunur.": "Translate JSON files of games with their own engine and .srt / .vtt / .ass subtitles; keys, timecodes and formatting tags are kept.",
     "Tek bir .json / altyazı dosyası ya da bunları içeren bir klasör.": "A single .json / subtitle file or a folder that contains them.",
-    "Boş bırakılırsa JSON'da adın sonuna “_tr” eklenir, altyazı “ad.tr.srt” olarak yanına yazılır; orijinale dokunulmaz.": "If empty, JSON files get “_tr” appended and subtitles are saved next to the original as “name.tr.srt”; the original is not touched.",
+    "Boş bırakılırsa JSON'da adın sonuna hedef dilin kodu (“_tr” gibi) eklenir, altyazı “ad.tr.srt” olarak yanına yazılır; orijinale dokunulmaz.": "If empty, JSON files get the target language code appended (such as “_tr”) and subtitles are saved next to the original as “name.tr.srt”; the original is not touched.",
     "Bu klasörde .json ya da altyazı (.srt, .vtt, .ass) dosyası yok.": "This folder has no .json or subtitle (.srt, .vtt, .ass) files.",
     "{0}: {1} altyazı satırı çevriliyor ({2}/{3})…": "{0}: translating {1} subtitle lines ({2}/{3})…",
     "Çevrilebilecek altyazı satırı bulunamadı.": "No subtitle lines to translate were found.",
@@ -830,8 +857,6 @@ EN = {
     # ── yeni metinler ──
     "Onay verilmedi: {0}": "Not confirmed: {0}",
     # ── yeni metinler ──
-    "{0} için API anahtarı yok. Sağlayıcılar sayfasından ekleyin.": "No API key for {0}. Add one on the Providers page.",
-    "{0} için sunucu adresi yok. Sağlayıcılar sayfasından ekleyin.": "No server address for {0}. Add one on the Providers page.",
     "Bulut · uygun fiyatlı": "Cloud · affordable",
     "Bulut · Avrupa": "Cloud · Europe",
     "Bulut · Grok": "Cloud · Grok",
@@ -880,7 +905,6 @@ EN = {
     "Orta · çoğu oyun bilgisayarı": "Medium · most gaming PCs",
     "6-8 GB ekran kartı belleğiyle hızlı çalışır; kalite ve hız dengesi.": "Fast with 6-8 GB of video memory; a balance of quality and speed.",
     "Ağır · güçlü ekran kartları": "Heavy · powerful graphics cards",
-    "10 GB ve üstü ekran kartı belleği ister; en yüksek çeviri kalitesi.": "Needs 10 GB or more of video memory; the highest translation quality.",
     "{0} GB ekran kartı belleği ya da {1} GB RAM yeterli": "{0} GB of video memory or {1} GB of RAM is enough",
     "{0} GB+ ekran kartı belleği, {1} GB RAM": "{0} GB+ video memory, {1} GB RAM",
     "Ekran kartın {0} GB: bu model kısmen işlemciye taşar ve yavaş çalışır.": "Your graphics card has {0} GB: this model partly spills over to the CPU and runs slowly.",
@@ -898,11 +922,7 @@ EN = {
     "RTX 5070 ile ~{0} cümle/sn, ekran kartsız ~{1} cümle/sn": "~{0} sentences/s on an RTX 5070, ~{1} sentences/s without a graphics card",
     "RTX 5070 ile ~{0} cümle/sn": "~{0} sentences/s on an RTX 5070",
     # ── yeni metinler ──
-    "En küçük model (1,1 GB) ve ekran kartıyla en hızlısı. Belleği az, ekran kartsız bilgisayarlarda da akıcı çalışır; kalitesi grubunun altında ama ekran çevirisi ve hızlı ön çeviri için ideal.": "The smallest model (1.1 GB) and the fastest with a graphics card. Runs smoothly even on computers with little memory and no graphics card; its quality is below the rest of the group, but it's ideal for screen translation and quick first drafts.",
-    "Google'ın küçük genel modeli. Boyutuna göre doğal Türkçe yazar, oyun etiketlerini hiç bozmadı; Avrupa dillerinde bu grubun en iyisi. Kalite editörü olarak da kullanılabilir.": "Google's small general model. Writes natural Turkish for its size and never broke a game tag; the best in this group for European languages. Can also be used as the quality editor.",
-    "46 dile özel çeviri modeli. Hafif grupta en iyi Türkçe puanı ve etiketleri hiç bozmadı; kısa satırlarda çok hızlı olduğu için ekran çevirisinde de varsayılan.": "A translation model built for 46 languages. The best Turkish score in the light group and it never broke a game tag; very fast on short lines, so it's also the default for screen translation.",
     "Google'ın ilk çeviri modeli. Testte zaman zaman metne olmayan şeyler ekledi ve sayıları değiştirdi; bu gruptaki diğer modeller daha iyi sonuç verdi.": "Google's first translation model. In the test it sometimes added things that weren't in the text and changed numbers; the other models in this group did better.",
-    "Tencent'in çeviri modeli. Testteki en iyi Türkçe puanlarından biri: anlama sadık, temiz ve doğal cümleler. 6 GB ekran kartında hızlı; çoğu kişi için en iyi seçim.": "Tencent's translation model. One of the best Turkish scores in the test: faithful to the meaning, with clean and natural sentences. Fast on a 6 GB graphics card; the best choice for most people.",
     "Google'ın orta boy genel modeli. Konuşma diline yakın, akıcı Türkçe; diyalog ağırlıklı oyunlar için iyi, etiketleri hiç bozmadı. Kalite editörü olarak da kullanılabilir.": "Google's mid-size general model. Fluent Turkish close to spoken language; good for dialogue-heavy games and it never broke a game tag. Can also be used as the quality editor.",
     "46 dile özel büyük çeviri modeli. Testte en yüksek Türkçe puanlarından birini aldı ve oyun etiketlerini hiç bozmadı; 10-12 GB ekran kartında hikâye ağırlıklı oyunlar için çok iyi.": "A large translation model built for 46 languages. One of the highest Turkish scores in the test and it never broke a game tag; very good for story-driven games on a 10-12 GB graphics card.",
     "Google'ın çeviri modeli. Güvenilir ve resmî bir dil kullanır ama Türkçe puanı aynı boydaki modellerin gerisinde kaldı; çok dilli oyunlarda dengeli.": "Google's translation model. Uses reliable, formal language, but its Turkish score lagged behind models of the same size; balanced for multilingual games.",
@@ -937,12 +957,9 @@ EN = {
     "Etiket %{0}": "Tags {0}%",
     "Zayıf bilgisayarlarda doğal ve akıcı Türkçe": "Natural, fluent Turkish on low-end computers",
     "Hızlı ve isabetli; ekran çevirisi için de ideal": "Fast and accurate; also ideal for screen translation",
-    "En küçük ve en hızlı model": "The smallest and fastest model",
     "Eski model; bu gruptaki diğerleri daha iyi": "Older model; the others in this group are better",
-    "Anlama sadık, temiz Türkçe; çoğu kişi için en iyisi": "Faithful to the meaning, clean Turkish; the best for most people",
     "Akıcı, konuşma diline yakın Türkçe": "Fluent Turkish close to spoken language",
     "En doğal Türkçe; kalite editörü olarak da en iyisi": "The most natural Turkish; also the best quality editor",
-    "En yüksek Türkçe puanı, etiketlere çok sadık": "The highest Turkish score, very faithful to tags",
     "Avrupa dillerinde güçlü, Türkçede ara sıra hata": "Strong in European languages, occasional errors in Turkish",
     "Çok iyi ama büyük ve yavaş": "Very good but large and slow",
     "Çok büyük; 16 GB+ ekran kartı ister": "Very large; needs a 16 GB+ graphics card",
@@ -964,9 +981,8 @@ EN = {
     "200 dil ama zayıf kalite; yalnızca ticari olmayan kullanım": "200 languages but weak quality; non-commercial use only",
     "Meta'nın 200 dilli modeli. Çok dil bilir ama testte Türkçede ve diğer dillerde en zayıf sonucu verdi; lisansı yalnızca ticari olmayan kullanıma izin verir.": "Meta's 200-language model. It knows many languages but gave the weakest results in Turkish and the other languages in the test; its license allows non-commercial use only.",
     "OPUS-MT ve NLLB için PyTorch gerekir (NVIDIA kartta ≈2,9 GB, kartsız ≈260 MB); ilk indirmede kurulması önerilir.": "OPUS-MT and NLLB need PyTorch (≈2.9 GB with an NVIDIA card, ≈260 MB without); you'll be offered to install it on the first download.",
-    "TranslateGemma ve MiLMMT Gemma kullanım şartlarına, Gemma 4 ve Hy-MT2 Apache 2.0, OPUS-MT CC-BY 4.0, NLLB CC-BY-NC 4.0 (ticari olmayan) lisansına tabidir.": "TranslateGemma and MiLMMT are under the Gemma terms of use; Gemma 4 and Hy-MT2 under Apache 2.0, OPUS-MT under CC-BY 4.0, NLLB under CC-BY-NC 4.0 (non-commercial).",
+    "TranslateGemma ve MiLMMT Gemma kullanım şartlarına, Gemma 4 ve Hy-MT2/Hy-MT3 Apache 2.0, OPUS-MT CC-BY 4.0, NLLB CC-BY-NC 4.0 (ticari olmayan) lisansına tabidir.": "TranslateGemma and MiLMMT are under the Gemma terms of use; Gemma 4 and Hy-MT2/Hy-MT3 under Apache 2.0, OPUS-MT under CC-BY 4.0, NLLB under CC-BY-NC 4.0 (non-commercial).",
     "Yerel model, çeviriyi senin bilgisayarında yapan yapay zekâdır: internet, API anahtarı ya da ücret gerekmez, metinler bilgisayarından çıkmaz.": "A local model is an AI that translates on your own computer: no internet, API key or fee needed, and your texts never leave your computer.",
-    "Bulut motorları (Gemini, OpenAI, Claude…) Sağlayıcılar sayfasından seçilir; genelde daha iyi çevirir ama anahtar ister ve bazıları ücretlidir.": "Cloud engines (Gemini, OpenAI, Claude…) are chosen on the Providers page; they usually translate better but need a key, and some are paid.",
     "\"Senin bilgisayarın için önerilen\" kartındaki modeli indir ve \"Kullan\"a bas; oyun çevirisi, metin çevirici ve ekran çevirisi bu modeli kullanır. Bilgisayarın zayıfsa Hafif gruptan, güçlü bir ekran kartın varsa Ağır gruptan seç.": "Download the model in the \"Recommended for your computer\" card and press \"Use\"; game translation, the text translator and screen translation will use it. Pick from the Light group if your computer is low-end, or the Heavy group if you have a powerful graphics card.",
     "Capri'ye hoş geldin": "Welcome to Capri",
     "Capri oyunları Türkçeye (ve başka dillere) çeviren bir araç. Bir dakikada neyin nerede olduğunu gösterelim.": "Capri translates games into Turkish (and other languages). Let's show you where everything is in a minute.",
@@ -987,7 +1003,6 @@ EN = {
     "Çeviri tabloları, sahne yazıları ve betik metinleri; oyuna dokunmayan yama.": "Translation tables, scene texts and script texts; a patch that leaves the game untouched.",
     "Konuşmalar, seçenekler ve veritabanı; şifreli Data.wolf arşivleri de açılır.": "Dialogue, choices and the database; encrypted Data.wolf archives can be opened too.",
     ".srt / .vtt / .ass altyazılar ve her türlü JSON dil dosyası.": ".srt / .vtt / .ass subtitles and any JSON language file.",
-    "Bulut motorları (Gemini, OpenAI, Claude, DeepSeek…) Sağlayıcılar sayfasından anahtarla çalışır. Yerel modeller internetsiz ve ücretsizdir: Yerel Modeller sayfasında bilgisayarına önerileni indir.": "Cloud engines (Gemini, OpenAI, Claude, DeepSeek…) work with a key from the Providers page. Local models are offline and free: download the one recommended for your computer on the Local Models page.",
     # ── yeni metinler ──
     "Nasıl seçerim?": "How do I choose?",
     # ── yeni metinler ──
@@ -1028,8 +1043,7 @@ EN = {
     "Bir satır sözlükteki metinle birebir aynıysa yapay zekâya sorulmadan buradaki karşılığı kullanılır; terimler de çevirilerde korunur.": "If a line exactly matches a glossary entry, its translation is used without asking the AI; terms are also kept in translations.",
     "Çevrilmemesi gereken bir adı (ör. karakter adı) karşılığına da aynısını yazarak ekle.": "To keep a name untranslated (e.g. a character name), add it with the same text as its translation.",
     "Dosya Çevirici, kendi motorunu kullanan oyunların dil dosyalarını (JSON) ve .srt / .vtt / .ass altyazıları çevirir.": "The File Translator translates language files (JSON) of games with their own engine, and .srt / .vtt / .ass subtitles.",
-    "Anahtarlar, zaman kodları ve biçim etiketleri olduğu gibi kalır, yalnızca metinler çevrilir. Orijinal dosyaya dokunulmaz; çeviri sonuna “_tr” eklenmiş yeni bir dosyaya yazılır.": "Keys, timecodes and formatting tags stay as they are; only the texts are translated. The original file isn't touched; the translation goes into a new file ending in “_tr”.",
-    "Sağlayıcılar, çeviriyi yapacak yapay zekâyı seçtiğin yer. Bulut motorları (Gemini, OpenAI, Claude, DeepSeek…) için sağlayıcının sitesinden aldığın API anahtarını buraya yapıştırırsın.": "Providers is where you choose the AI that translates. For cloud engines (Gemini, OpenAI, Claude, DeepSeek…) paste the API key you got from the provider's website here.",
+    "Anahtarlar, zaman kodları ve biçim etiketleri olduğu gibi kalır, yalnızca metinler çevrilir. Orijinal dosyaya dokunulmaz; çeviri sonuna hedef dilin kodu (“_tr” gibi) eklenmiş yeni bir dosyaya yazılır.": "Keys, timecodes and formatting tags stay as they are; only the texts are translated. The original file isn't touched; the translation goes into a new file ending in the target language code, such as “_tr”.",
     "“Varsayılan yap” seçtiğin motoru bütün çevirilerde kullanır; “Bağlantıyı test et” anahtarın çalışıp çalışmadığını gösterir. Anahtarlar Windows'ta şifreli saklanır.": "“Make default” uses the chosen engine for all translations; “Test connection” shows whether your key works. Keys are stored encrypted in Windows.",
     "Ücretsiz başlamak için Gemini'nin ücretsiz anahtarı ya da Yerel Modeller sayfasındaki internetsiz modeller yeterli.": "To start for free, Gemini's free key or the offline models on the Local Models page are enough.",
     "Metin Çevirici oyundan bağımsız, hızlı çeviri içindir: metni yaz ya da yapıştır, seçili motorla anında çevrilsin.": "The Text Translator is for quick translations outside of games: type or paste text and the selected engine translates it instantly.",
@@ -1200,7 +1214,6 @@ EN = {
     "İnternetsiz ve kotasız çalışır. Bir kez indirmen yeter.": "Works offline with no quota. Download once and you're set.",
     "İpuçları": "Tips",
     "{0} yedek · {1} MB": "{0} backups · {1} MB",
-    "Altyazı alanını sabitle; yazı değiştikçe çevrilir, oyun penceresi taşınınca alan da kayar.": "Pin the subtitle area; it's translated as the text changes and moves with the game window.",
     "Puanları ve gereksinimleri göster": "Show scores and requirements",
     "Yeniden analiz": "Analyze again",
     "BepInEx kur": "Install BepInEx",
@@ -1223,6 +1236,9 @@ EN = {
     "Tutarsız çeviri yok. Aynı cümlenin her yerde aynı çevrildiği görülüyor.": "No inconsistent translations. The same sentence is translated the same way everywhere.",
     "Önerilen çeviri": "Suggested translation",
     "Hepsini bununla eşle": "Use this for all",
+    "{0} satıra modelden yanıt gelmedi (içerik filtresi ya da kota)": "The model did not answer for {0} lines (content filter or quota)",
+    "Bu yedek oyunun güncellenmeden önceki sürümünden. Geri yüklersen eski dosyalar yenilerin üzerine yazılır ve oyun bozulabilir. Yine de devam edilsin mi?": "This backup is from before the game was updated. Restoring it writes old files over the new ones and may break the game. Continue anyway?",
+    "Eski sürüm": "Old version",
     "Oyun son çeviriden sonra güncellenmiş. Yalnızca içinde çeviri kalan dosyalar orijinaline dönecek; güncellemenin getirdiği dosyalara dokunulmayacak. Devam edilsin mi?": "The game was updated after the last translation. Only files that still contain the translation will be restored; files that came with the update won't be touched. Continue?",
     "Oyun son çeviriden sonra güncellenmiş; eski dosyalar geri gelmesin diye düzenlemeler uygulanmadı. 'Çeviriyi başlat' ile yeni sürüme yaz (önbellekteki satırlar ücretsiz).": "The game was updated after the last translation, so the edits were not applied to avoid bringing old files back. Use “Start translation” to write to the new version (cached lines are free).",
     "Oyun dosyaları kullanımda olduğu için geri yüklenmedi; oyuna dokunulmadı. Oyunu kapatıp yeniden dene.": "The game's files are in use, so nothing was restored and the game was left untouched. Close the game and try again.",
@@ -1232,10 +1248,8 @@ EN = {
     "Pencere önizlemesi açılamadı": "Couldn't open the window preview",
     "İzlenecek alan": "Area to watch",
     "Altyazı bulundu. Kutuyu sürükleyerek ya da köşelerinden çekerek düzeltebilirsin.": "Subtitles found. Drag the box or pull its corners to adjust it.",
-    "Bu pencerede en son izlediğin alan. Oyun değiştiyse “Yeniden bul”a bas.": "The area you last watched in this window. If the game has changed, press “Find again”.",
     "Altyazı bulunamadı. Kutuyu konuşmaların çıktığı yere sen taşı.": "No subtitles found. Move the box to where the dialogue appears.",
     "Bu alanda okunan": "Text read here",
-    "Ok tuşları kutuyu taşır, Shift + ok tuşları boyutunu değiştirir.": "Arrow keys move the box; Shift + arrow keys resize it.",
     "Yeniden bul": "Find again",
     "İzlemeye başla": "Start watching",
     "Oyunun penceresini listeden seç: yalnız o okunur. “Altyazıyı bul” konuşma alanını önizlemede gösterir; düzeltip izlemeye başlarsın.": "Pick the game's window from the list and only it is read. “Find subtitles” shows the dialogue area in a preview; adjust it and start watching.",
@@ -1333,5 +1347,205 @@ EN = {
     "Çeviriden sonra oyunda kaynak dilde kalan cümleler bildiriliyor": "After translating, Capri reports sentences still left in the source language",
     "Oyunda hazır çeviri paketi (XUnity, {0}): {1} metin. Türkçe bu paketten yapılır, XUnity Türkçeye geçirilir.": "Ready-made translation pack in the game (XUnity, {0}): {1} texts. Turkish is made from this pack and XUnity is switched to Turkish.",
     "Unity: oyunun hazır İngilizce çeviri paketi (XUnity) Türkçeye çevriliyor": "Unity: the game's ready-made English translation pack (XUnity) is translated into Turkish",
-    "Capri'nin çeviriye almadığı {0} cümle bulundu (en çok: {1}). Bu metinler oyunda kaynak dilde kalabilir; ayrıntılar teknik günlükte.": "Found {0} sentences Capri did not pick up for translation (most in: {1}). They may stay in the source language in the game; details are in the technical log.",
+    # ── Önceki sürüm, karakter ve terim önerisi, satır denetimleri ve onayı ───────────────────────────────
+    "Sayı farklı": "Number differs",
+    "Cümle sonu farklı": "Sentence ending differs",
+    "Çok uzun çeviri": "Translation too long",
+    "Kutuya sığmayabilir": "May not fit the box",
+    "Bu oyunun önceki sürümünün çevirisi bulundu: {0}. Kullanırsan değişmeyen satırlar (yaklaşık {1}) yeniden çevrilmez.": "Found a translation of an earlier version of this game: {0}. If you use it, unchanged lines (about {1}) won't be translated again.",
+    "Çeviriyi kullan": "Use translation",
+    "{0} Kullanılsın mı? Değişmeyen satırlar (yaklaşık {1}) yeniden çevrilmez ve ücret harcamaz; yalnızca yeni satırlar çevrilir. Hayır dersen oyunun tamamı baştan çevrilir.": "{0} Use it? Unchanged lines (about {1}) won't be translated again and cost nothing; only new lines are translated. If you say no, the whole game is translated from scratch.",
+    "Önceki sürümün çevirisi bulundu": "Earlier version's translation found",
+    "Önceki sürümün çevirisi": "Earlier version's translation",
+    "{0} satır hazır; yalnızca yeni satırlar çevrilecek.": "{0} lines ready; only new lines will be translated.",
+    "Önceki sürümün çevirisi alındı": "Earlier version's translation added",
+    "Önceki sürümün çevirisi bulunamadı.": "Couldn't find an earlier version's translation.",
+    "Oyunun karakterleri ve sık geçen adları toplanıyor…": "Collecting the game's characters and recurring names…",
+    "Bu oyunda önerilecek yeni karakter ya da terim bulunamadı.": "No new characters or terms to suggest in this game.",
+    "Karşılıklar öneriliyor ({0})…": "Suggesting translations ({0})…",
+    "Modelin yanıtı okunamadı; öneri hazırlanamadı. Tekrar dene ya da başka bir sohbet modeli seç.": "Couldn't read the model's answer, so there are no suggestions. Try again or choose another chat model.",
+    "Karakter ve terim önerisi": "Character and term suggestions",
+    "Karakter ve terim önerisi hazır": "Character and term suggestions ready",
+    "{0} karakter, {1} terim. Onaylamadan çeviriye girmez.": "{0} characters, {1} terms. They're not used until you approve them.",
+    "Gözden geçir": "Review",
+    "{0} karakter ve terim önerisi onayını bekliyor. Onayladıkların çeviride hep aynı karşılıkla kullanılır.": "{0} character and term suggestions are waiting for your approval. Approved ones always get the same translation.",
+    "Öneri hazırla": "Get suggestions",
+    "Çeviriden önce karakter ve terim tablosu hazırlanabilir: cinsiyet, hitap ve yer adları baştan belli olur, çeviri tutarlı çıkar. Seçili modele tek istek gider.": "A character and term table can be prepared before translating: gender, forms of address and place names are settled up front, so the translation stays consistent. One request goes to the selected model.",
+    "Onayı kaldır": "Remove approval",
+    "Onayla: bu satır bir daha çevrilmez (Ctrl+Enter)": "Approve: this line won't be translated again (Ctrl+Enter)",
+    "Bu türü düzelt": "Fix this type",
+    "Sorun türü": "Problem type",
+    "Hepsi": "All",
+    "{0} / {1} satır · {2} onaylı": "{0} / {1} lines · {2} approved",
+    "Önceki satır": "Previous line",
+    "Sonraki satır": "Next line",
+    "Karakter ve terim öner": "Suggest characters and terms",
+    "Karakterleri ve sık geçen adları seçili sohbet modeline sorar; onaylamadan çeviriye girmez": "Asks the selected chat model about the characters and recurring names; nothing is used until you approve it",
+    "Karakterler": "Characters",
+    "Cinsiyet ve üslup, karakterin geçtiği satırlarla birlikte modele gider.": "Gender and tone go to the model with the lines the character appears in.",
+    "Belirsiz": "Unknown",
+    "Kadın": "Female",
+    "Erkek": "Male",
+    "Ad": "Name",
+    "Cinsiyet": "Gender",
+    "Üslup notu": "Tone note",
+    "Ör. kraliçe, resmi konuşur": "E.g. a queen, speaks formally",
+    "Karakter ekle": "Add character",
+    "Önerilen karakterler ve terimler": "Suggested characters and terms",
+    "Yanlış olanın işaretini kaldır ya da karşılığını düzelt. Onayladıkların her satırda aynı karşılıkla kullanılır.": "Untick anything wrong or correct its translation. What you approve gets the same translation in every line.",
+    "Hiçbirini alma": "Take none",
+    "Seçilenleri onayla": "Approve selected",
+    "{0} karşılık sözlüğe eklendi": "{0} translations added to the glossary",
+    "Öneriler silindi": "Suggestions deleted",
+    # ── yarı fiyatlı istek, Hy-MT3 ──
+    "Yarı fiyatına çevir…": "Translate at half price…",
+    "Yarı fiyatına çeviri": "Half-price translation",
+    "Satırlar tek seferde gönderilir; yanıt en geç 24 saatte gelir": "The lines are sent in one go; the reply arrives within 24 hours",
+    "Yarı fiyatlı çeviri hazır": "Half-price translation ready",
+    "Yanıt bekleniyor": "Waiting for the reply",
+    "{0} hesabına {1} satır yarı fiyatına gönderildi ({2}). Yanıt geldi; sonucu alınca oyuna yazılır.": "{1} lines were sent to your {0} account at half price ({2}). The reply is here; it is written to the game when you get the result.",
+    "{0} hesabına {1} satır yarı fiyatına gönderildi ({2}). Yanıt çoğunlukla bir saat içinde, en geç 24 saatte gelir; Capri'yi kapatabilirsin.": "{1} lines were sent to your {0} account at half price ({2}). The reply usually arrives within an hour, at most 24 hours; you can close Capri.",
+    "Sonucu al": "Get the result",
+    "Geldi mi, bak": "Check for the reply",
+    "İsteği iptal et": "Cancel the request",
+    "İstek iptali": "Request cancellation",
+    "{0} satır tek seferde {1} hesabına gönderilir. Normal fiyatı {2}, böyle {3}. Yanıt çoğunlukla bir saat içinde, en geç 24 saatte gelir; bu sürede Capri'yi kapatabilirsin. Oyun, yanıt gelince yazılır. Gönderilsin mi?": "{0} lines will be sent to your {1} account in one go. The normal price is {2}, this way {3}. The reply usually arrives within an hour, at most 24 hours; you can close Capri meanwhile. The game is written once the reply arrives. Send it?",
+    "{0} satır tek seferde {1} hesabına gönderilir. Normal fiyatı {2}, böyle {3}. Yanıt çoğunlukla bir saat içinde, en geç 24 saatte gelir; bu sürede Capri'yi kapatabilirsin. Oyun, yanıt gelince yazılır. Gemini'de yalnızca faturalandırması açık anahtarla çalışır; ücretsiz anahtarla normal çeviriyi kullan. Gönderilsin mi?": "{0} lines will be sent to your {1} account in one go. The normal price is {2}, this way {3}. The reply usually arrives within an hour, at most 24 hours; you can close Capri meanwhile. The game is written once the reply arrives. With Gemini this only works with a key that has billing enabled; with a free key, use normal translation. Send it?",
+    "Eksik satırlar": "Missing lines",
+    "Yarı fiyatlı istekte {0} satırın yanıtı gelmedi ya da denetimden geçmedi. Şimdi normal fiyatla çevrilsin mi? Hayır dersen gelen satırlar saklanır.": "In the half-price request, {0} lines got no reply or failed the check. Translate them now at the normal price? If you say no, the lines that arrived are kept.",
+    "Yarı fiyatlı istek gönderildi": "Half-price request sent",
+    "{0} satır {1} hesabında sırada. Capri açıksa yanıt gelince haber verir; kapatırsan sonra açıp 'Sonucu al' de.": "{0} lines are queued in your {1} account. If Capri is open, it tells you when the reply arrives; if you close it, open it later and press 'Get the result'.",
+    "Yanıt henüz hazır değil": "The reply isn't ready yet",
+    "Yanıt henüz hazır değil: {0} / {1} paket bitti.": "The reply isn't ready yet: {0} / {1} batches done.",
+    "Yarı fiyatlı istek iptal edildi": "Half-price request cancelled",
+    "Sağlayıcı o ana kadar tamamladığı satırları ücretlendirebilir.": "The provider may charge for the lines it had finished by then.",
+    "{0}: oyunu açıp 'Sonucu al' de; çeviriler oyuna yazılır.": "{0}: open the game and press 'Get the result'; the translations are written to the game.",
+    "Bu oyunun {0} ile gönderilmiş yarı fiyatlı isteği var. Önce o motoru ve dili seçip sonucu al ya da isteği iptal et; yoksa aynı satırlar iki kez ödenir.": "This game has a half-price request sent with {0}. First select that engine and language and get the result, or cancel the request; otherwise the same lines are paid for twice.",
+    "Seçili motor ya da model yarı fiyatlı isteği desteklemiyor. Gemini, OpenAI ya da Claude seç.": "The selected engine or model doesn't support half-price requests. Choose Gemini, OpenAI or Claude.",
+    "Gemini yarı fiyatlı isteği kabul etmedi. Bu istek yalnızca faturalandırması açık (ücretli) Gemini anahtarıyla çalışır; ücretsiz anahtarla normal çeviriyi kullan.": "Gemini refused the half-price request. It only works with a Gemini key that has billing enabled (paid); with a free key, use normal translation.",
+    "Yarı fiyatlı isteği gönderen API anahtarı artık kayıtlı değil. Sonucu almak için o anahtarı yeniden ekle ya da isteği iptal et.": "The API key that sent the half-price request is no longer saved. Add that key again to get the result, or cancel the request.",
+    "Yarı fiyatlı isteğin yanıtı bekleniyor": "Waiting for the reply to the half-price request",
+    "10 GB ve üstü ekran kartı belleği ister; Gemma 4 modelleri kalite editörü olarak da kullanılır.": "Needs 10 GB or more of graphics memory; the Gemma 4 models also serve as the quality editor.",
+    "Küçük, çok hızlı ve bu grubun en iyi Türkçesi": "Small, very fast, and the best Turkish in this group",
+    "Tencent'in yeni küçük çeviri modeli (1,3 GB). Hafif grupta en iyi Türkçe puanını aldı, oyun etiketlerini hiç bozmadı ve ekran kartıyla çok hızlı; kuruluysa ekran çevirisinde de o kullanılır.": "Tencent's new small translation model (1.3 GB). It got the best Turkish score in the light group, never broke a game tag and is very fast with a graphics card; if installed, it is also used for screen translation.",
+    "Testin en iyi Türkçesi; 8 GB ve üstü ekran kartları için": "Best Turkish in the test; for graphics cards with 8 GB or more",
+    "Tencent'in yeni çeviri modeli. Testteki yerel modeller içinde en yüksek Türkçe puanını ve en yüksek 14 dil ortalamasını aldı, oyun etiketlerini hiç bozmadı. 8 GB ve üstü ekran kartında hızlı; daha küçük kartta kısmen işlemciye taşar ve yavaşlar.": "Tencent's new translation model. Among the local models in the test it got the highest Turkish score and the highest 14-language average, and it never broke a game tag. Fast on graphics cards with 8 GB or more; on a smaller card it partly spills over to the CPU and slows down.",
+    "Önceki küçük model; Hy-MT3 1.8B daha iyi": "The previous small model; Hy-MT3 1.8B is better",
+    "Tencent'in önceki küçük çeviri modeli (1,1 GB). Çalışmaya devam eder, ama yenisi Hy-MT3 1.8B aynı hızda belirgin biçimde daha iyi çeviriyor.": "Tencent's previous small translation model (1.1 GB). It keeps working, but its successor Hy-MT3 1.8B translates noticeably better at the same speed.",
+    "Google'ın küçük genel modeli. Boyutuna göre doğal Türkçe yazar, oyun etiketlerini hiç bozmadı; Avrupa dillerinde de güçlü. Kalite editörü olarak da kullanılabilir.": "Google's small general model. Writes natural Turkish for its size and never broke a game tag; strong in European languages too. Can also be used as the quality editor.",
+    "46 dile özel çeviri modeli. Etiketleri hiç bozmadı ve kısa satırlarda çok hızlı olduğu için ekran çevirisine de uygun; Türkçe puanı Hy-MT3 1.8B'nin biraz altında.": "A translation model built for 46 languages. It never broke a tag and is very fast on short lines, so it also suits screen translation; its Turkish score is slightly below Hy-MT3 1.8B.",
+    "Anlama sadık, temiz Türkçe; 6 GB kartlar için en iyisi": "Faithful to the meaning, clean Turkish; best for 6 GB cards",
+    "Tencent'in önceki çeviri modeli: anlama sadık, temiz ve doğal cümleler. 6 GB ekran kartları için en iyi seçim; 8 GB ve üstünde Hy-MT3 7B daha iyi.": "Tencent's previous translation model: faithful to the meaning, with clean and natural sentences. The best choice for 6 GB graphics cards; with 8 GB or more, Hy-MT3 7B is better.",
+    "Yüksek Türkçe puanı, etiketlere çok sadık": "High Turkish score, very faithful to tags",
+    "Çevrilemeyenler": "What can't be translated",
+    "Şifreli dosyalar": "Encrypted files",
+    "{0} dosya şifreli; içindeki metin okunamadı.": "{0} files are encrypted; their text couldn't be read.",
+    "Okunamayan dosyalar": "Unreadable files",
+    "{0} dosyanın biçimi okunamıyor; içinde metin varsa çevrilmez.": "The format of {0} files can't be read; any text in them won't be translated.",
+    "Resimlerdeki yazılar": "Text in images",
+    "Bakılan {0} resmin {1} tanesinde yazı var; resimlerin içi çevrilmez.": "Of the {0} images checked, {1} contain text; text inside images isn't translated.",
+    "Okunmayan yerdeki cümleler": "Sentences left out",
+    "{0} cümle Capri'nin çeviriye almadığı yerlerde duruyor.": "{0} sentences are in places Capri doesn't pick up for translation.",
+    "…ve {0} tane daha": "…and {0} more",
+    "Bunlar oyunda özgün dilinde kalır. Ekran çevirisi, oynarken ekrandaki yazıyı çevirir.": "These stay in the original language in the game. Screen translation translates the text on screen while you play.",
+    "Veri ve diyalog dosyalarındaki metin: {0}": "Text in data and dialogue files: {0}",
+    "Veritabanı korunuyor; metin okunamadı.": "The database is protected; no text could be read.",
+    "Bu oyunun kodlaması hedef dilin bütün harflerini taşımıyor; ğ, ş, ı gibi harfler oyunda en yakın harfle (g, s, i…) yazılır.": "This game's encoding can't hold every letter of the target language; letters like ğ, ş, ı are written with the nearest letter (g, s, i…).",
+    "Oyunun veritabanı (RPG_RT.ldb) oyuna özel bir yolla korunuyor; metinler okunamıyor. Bu oyun ekran çevirisiyle (OCR) çevrilebilir.": "The game's database (RPG_RT.ldb) is protected in a way specific to this game, so its text can't be read. This game can be translated with screen translation (OCR).",
+    "Oyun çeviriden sonra bir hata kaydetti ({0}): {1}. Çeviriyle ilgili olabilir; oyunda sorun varsa orijinal dosyalara dönüp aynı yeri dene.": "The game logged an error after the translation ({0}): {1}. It may be related to the translation; if something is wrong in the game, restore the original files and try the same spot.",
+    "{0} veri dosyası": "{0} data files",
+    "{0} satır ({1} benzersiz)": "{0} lines ({1} unique)",
+    "Çeviri tablosu metni: {0}": "Translation table text: {0}",
+    "sahnelerdeki arayüz yazısı: {0}": "interface text in scenes: {0}",
+    "Bu oyunda kaynak dilde Unreal dil dosyası (.locres) yok; metinler büyük olasılıkla oyunun kendi varlıklarına gömülü. Capri onlara yazamıyor; bu oyunda ekran çevirisini (OCR) kullanabilirsin.": "This game has no Unreal language file (.locres) in the source language; its text is most likely embedded in the game's own assets. Capri can't write to those; you can use screen translation (OCR) for this game.",
+    # ── Ekran çevirisi: alanlar, oyun profilleri, PP-OCR ────
+    "Altyazı alanını sabitle; yazı bitince çevrilir, oyun penceresi taşınınca alan da kayar.":
+        "Pin the subtitle area; it's translated once the text is complete, and the area follows the game window when it moves.",
+    "Canlı çevirinin yeri": "Live translation position",
+    "“Orijinalin üstünde” çeviriyi oyundaki yazının yerine çizer; tıklamalar oyuna geçer.":
+        "“Over the original” draws the translation in place of the game's text; clicks go through to the game.",
+    "Yazı okuyucu": "Text reader",
+    "PP-OCR süslü ve küçük yazıyı daha doğru okur; Latin alfabeli dilleri, Japoncayı ve Çinceyi dil paketi istemeden tanır. Bilgisayarında çalışır.":
+        "PP-OCR reads ornate and small text more accurately and recognizes Latin-script languages, Japanese and Chinese without a language pack. It runs on your computer.",
+    "PP-OCR oyunun dilini tanımıyor; bu dilde Windows OCR kullanılır.":
+        "PP-OCR doesn't recognize the game's language; Windows OCR is used for it.",
+    "PP-OCR daha doğru okur, Windows OCR daha az işlemci kullanır.":
+        "PP-OCR reads more accurately; Windows OCR uses less CPU.",
+    "PP-OCR'ı indir (≈{0} MB)": "Download PP-OCR (≈{0} MB)",
+    "Kaldır": "Remove",
+    "PP-OCR bu dili paketsiz okur.": "PP-OCR reads this language without a pack.",
+    "Alanları bir kez ayarladığın oyunda canlı izleme kısayolu, seçim sormadan aynı alanlarla başlar.":
+        "Once you've set the areas for a game, the live watch shortcut starts with them without asking again.",
+    "Kayıtlı oyunlar": "Saved games",
+    "Alanlarını ayarladığın oyunlar. Oyun öndeyken canlı izleme kısayolu yeter.":
+        "Games whose areas you've set. With the game in front, the live watch shortcut is all you need.",
+    "{0} alan": "{0} areas",
+    "{0} yok sayılan yer": "{0} ignored spots",
+    "İzle": "Watch",
+    "Kapalı": "Closed",
+    "Unut": "Forget",
+    "Bu oyunda en son kullandığın alanlar. Yerleri değiştiyse “Yeniden bul”a bas.":
+        "The areas you last used in this game. If they've moved, press “Find again”.",
+    "İzlenecek alanlar": "Areas to watch",
+    "Alan ekle": "Add area",
+    "Yok sayılacak yer ekle": "Add spot to ignore",
+    "Seçili kutuyu sil": "Delete selected box",
+    "Ok tuşları kutuyu taşır, Shift + ok tuşları boyutunu değiştirir. Yok sayılacak yer, alanın içindeki saat ya da puan gibi sürekli değişen yazılar içindir.":
+        "Arrow keys move the box, Shift + arrow keys resize it. A spot to ignore is for text inside the area that keeps changing, such as a clock or a score.",
+    "Bu kutudaki yazı okunmaz. Alanda okunan": "Text in this box isn't read. Read in the area",
+    "Yok sayılacak yer": "Spot to ignore",
+    "{0}×{1} piksellik alan izleniyor. Kapatmak için {2}.": "Watching a {0}×{1} px area. Close with {2}.",
+    "{0} alan izleniyor. Kapatmak için {1} veya penceredeki ✕.":
+        "Watching {0} areas. Close with {1} or the ✕ on the window.",
+    "{0} alan izleniyor. Kapatmak için {1}.": "Watching {0} areas. Close with {1}.",
+    "Oyun penceresi kapandı.": "The game window was closed.",
+    "PP-OCR'ı indir": "Download PP-OCR",
+    "Açık kaynaklı PP-OCR yazı okuyucusu huggingface.co ve pypi.org'dan indirilecek (≈{0} MB, bir kez). Bilgisayarında çalışır, ekran görüntün dışarı gönderilmez. Devam edilsin mi?":
+        "The open-source PP-OCR text reader will be downloaded from huggingface.co and pypi.org (≈{0} MB, once). It runs on your computer and your screen image isn't sent anywhere. Continue?",
+    "PP-OCR indiriliyor…": "Downloading PP-OCR…",
+    "PP-OCR hazır": "PP-OCR is ready",
+    "Bu dilin Windows okuma paketi yüklü değil, harfler yanlış okunabilir. PP-OCR daha doğru okur ve bilgisayarında çalışır.":
+        "The Windows text recognition pack for this language isn't installed, so letters may be misread. PP-OCR reads more accurately and runs on your computer.",
+    "Ekran çevirisi yazıyı artık onunla okuyor.": "Screen translation now reads text with it.",
+    "PP-OCR kurulumu": "PP-OCR setup",
+    # ── Hedef dil İngilizce ────
+    "Mevcut çeviri dosyası: {0}": "Existing translation files: {0}",
+    "Font: {0} uyumlu, {1} eksik harfli": "Font: {0} compatible, {1} with missing letters",
+    "Font: {0} uyumlu, {1} eksik harfli (otomatik font yaması uygulanacak)":
+        "Font: {0} compatible, {1} with missing letters (an automatic font patch will be applied)",
+    "Hedef dilin harfleri": "Target language letters",
+    "Oyunun metinleri zaten hedef dilde görünüyor ({0}). Başka bir hedef dil seç; oyun aslında başka dildeyse kaynak dili elle seç.":
+        "The game's text already appears to be in the target language ({0}). Choose another target language; if the game is actually in a different language, set the source language manually.",
+    "Oyunun kendi İngilizce çevirisi var: oyunun dil ayarından English'i seç. Capri onun üzerine yazmaz.":
+        "The game has its own English translation: choose English in the game's language settings. Capri won't overwrite it.",
+    # ── “Sağlayıcılar” sayfasının adı: Çeviri motorları ────
+    "Anahtar yanlış, süresi dolmuş ya da yetkisiz olabilir. Çeviri motorları sayfasından kontrol et.":
+        "The key may be wrong, expired or unauthorized. Check it on the Translation engines page.",
+    "Model kapatılmış ya da adı yanlış yazılmış olabilir. Çeviri motorları sayfasında Model alanını boşaltırsan önerilen model kullanılır.":
+        "The model may have been shut down or its name may be misspelled. Clear the Model field on the Translation engines page to use the recommended model.",
+    "Gemini API anahtarı yok. Çeviri motorları sayfasından ekleyin.":
+        "No Gemini API key. Add one on the Translation engines page.",
+    "{0} API anahtarı yok. Çeviri motorları sayfasından ekleyin.":
+        "No {0} API key. Add one on the Translation engines page.",
+    "Çeviri motorlarına git": "Go to Translation engines",
+    "Gemini API Anahtarı bulunamadı! Çeviri motorları sayfasından ekleyin.":
+        "No Gemini API key found. Add one on the Translation engines page.",
+    "Ollama açık ama model yok. Çeviri motorları → Ollama'dan bir çeviri modeli indir.":
+        "Ollama is running but has no models. Download a translation model in Translation engines → Ollama.",
+    "{0} indirildi. Kullanmak için Çeviri motorları → Yerel model.":
+        "{0} downloaded. To use it, go to Translation engines → Local model.",
+    "{0} için API anahtarı yok. Çeviri motorları sayfasından ekleyin.":
+        "No API key for {0}. Add one on the Translation engines page.",
+    "{0} için sunucu adresi yok. Çeviri motorları sayfasından ekleyin.":
+        "No server address for {0}. Add one on the Translation engines page.",
+    "Bulut motorları (Gemini, OpenAI, Claude…) Çeviri motorları sayfasından seçilir; genelde daha iyi çevirir ama anahtar ister ve bazıları ücretlidir.":
+        "Cloud engines (Gemini, OpenAI, Claude…) are chosen on the Translation engines page; they usually translate better but need a key, and some are paid.",
+    "Bulut motorları (Gemini, OpenAI, Claude, DeepSeek…) Çeviri motorları sayfasından anahtarla çalışır. Yerel modeller internetsiz ve ücretsizdir: Yerel Modeller sayfasında bilgisayarına önerileni indir.":
+        "Cloud engines (Gemini, OpenAI, Claude, DeepSeek…) work with a key from the Translation engines page. Local models are offline and free: download the one recommended for your computer on the Local Models page.",
+    "Çeviri motorları, çeviriyi yapacak yapay zekâyı seçtiğin yer. Bulut motorları (Gemini, OpenAI, Claude, DeepSeek…) için sağlayıcının sitesinden aldığın API anahtarını buraya yapıştırırsın.":
+        "Translation engines is where you choose the AI that translates. For cloud engines (Gemini, OpenAI, Claude, DeepSeek…) paste the API key you got from the provider's website here.",
+    "OPUS modeli eksik ({0}/{1} dosya). Yerel Modeller sayfasından indirin.":
+        "OPUS model is missing ({0}/{1} files). Download it from the Local Models page.",
+    "NLLB-200 modeli eksik ({0}/{1} dosya). Yerel Modeller sayfasından indirin.":
+        "NLLB-200 model is missing ({0}/{1} files). Download it from the Local Models page.",
 }

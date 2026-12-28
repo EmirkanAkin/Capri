@@ -5,14 +5,22 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+
 jobs:
   test:
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: "3.11.9"
           cache: pip
-      - run: pip install -r requirements-core.txt pytest
+          cache-dependency-path: requirements-lock.txt
+      - run: pip install --require-hashes -r requirements-lock.txt
+      - run: python -m pytest tests/test_code_check.py -q     # kod denetimi önce: hatalıysa uzun testler beklenmez
       - run: python -m pytest -m "not slow" -q

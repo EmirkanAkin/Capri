@@ -2,11 +2,13 @@
 SHA-256 doğrulanır, onay alınmadan hiçbir şey indirilmez."""
 import hashlib
 import io
+import json
 import zipfile
 
 import pytest
 
 import app_modern
+import download
 import gpu_runtime
 from test_app import make_bridge, run_sync  # noqa: F401
 
@@ -30,21 +32,12 @@ def fake_pypi(tmp_path, monkeypatch):
     monkeypatch.setattr(gpu_runtime, "_add_dll_dir", lambda p: None)
     state = {"sha": hashlib.sha256(data).hexdigest()}
 
-    class Resp:
-        def __init__(self, url):
-            self.url = url
-
-        def json(self):
-            return {"urls": [{"filename": "nvidia_cublas_cu12-12.9.2.10-py3-none-win_amd64.whl", "url": "https://x/w.whl",
-                              "digests": {"sha256": state["sha"]}}]}
-
-    def fake_download(url, target, log, progress, label, sha):
-        if sha != hashlib.sha256(data).hexdigest():
-            raise RuntimeError("doğrulanamadı")
-        target.write_bytes(data)
-
-    monkeypatch.setattr(gpu_runtime.requests, "get", lambda url, **k: Resp(url))
-    monkeypatch.setattr(gpu_runtime, "_download", fake_download)
+    listing = lambda url, **_k: json.dumps({"urls": [
+        {"filename": "nvidia_cublas_cu12-12.9.2.10-py3-none-win_amd64.whl", "url": "https://x/w.whl",
+         "digests": {"sha256": state["sha"]}}]}).encode()
+    monkeypatch.setattr(download, "read", listing)
+    monkeypatch.setattr(download, "open_url", lambda url, timeout=60: io.BytesIO(data))
+    monkeypatch.setitem(gpu_runtime.WHEEL_SHA256, "nvidia-cublas-cu12", state["sha"])
     return state
 
 
@@ -57,9 +50,13 @@ def test_install_cublas_extracts_only_needed_dlls(fake_pypi):
     assert not list((gpu_runtime.RUNTIME_DIR / "downloads").glob("*.whl"))     # paket silinir
 
 
-def test_install_cublas_rejects_bad_hash(fake_pypi):
-    fake_pypi["sha"] = "0" * 64
-    with pytest.raises(RuntimeError):
+def test_install_cublas_rejects_bad_hash(fake_pypi, monkeypatch):
+    fake_pypi["sha"] = "0" * 64                              # PyPI'nın gösterdiği dosya Capri'de yazılı olan değil
+    monkeypatch.setattr(gpu_runtime, "PY_TAG", "cp311")
+    with pytest.raises(RuntimeError, match="bulunamadı"):
+        gpu_runtime.install_cublas(log=lambda m: None)
+    monkeypatch.setitem(gpu_runtime.WHEEL_SHA256, "nvidia-cublas-cu12", "0" * 64)      # doğru kayıt, bozuk dosya
+    with pytest.raises(RuntimeError, match="doğrulanamadı"):
         gpu_runtime.install_cublas(log=lambda m: None)
     assert not gpu_runtime.cublas_ready()
 

@@ -1,4 +1,5 @@
 """engine_renpy.py birim testleri."""
+import renpy_compile
 import tempfile
 from pathlib import Path
 
@@ -9,14 +10,14 @@ class TestRenPyPatterns:
     """Ren'Py regex kalıplarının doğruluğunu test eder."""
 
     def test_quoted_any(self):
-        from engine_renpy import QUOTED_ANY
+        from renpy_text import QUOTED_ANY
         line = 'mc "Hello world" with dissolve'
         matches = list(QUOTED_ANY.finditer(line))
         assert len(matches) == 1
         assert matches[0].group(1) == '"Hello world"'
 
     def test_protected_renpy_tags(self):
-        from engine_renpy import PROTECTED
+        from renpy_text import PROTECTED
         text = "Hello {b}world{/b} [name] %s"
         matches = PROTECTED.findall(text)
         assert "{b}" in matches
@@ -25,14 +26,14 @@ class TestRenPyPatterns:
         assert "%s" in matches
 
     def test_last_literal_match(self):
-        from engine_renpy import last_literal_match
+        from renpy_text import last_literal_match
         line = '    mc "Hello" "World"'
         match = last_literal_match(line)
         assert match is not None
         assert match.group(1) == '"World"'
 
     def test_last_literal_no_match(self):
-        from engine_renpy import last_literal_match
+        from renpy_text import last_literal_match
         line = "    translate Turkish start_123:"
         match = last_literal_match(line)
         assert match is None
@@ -42,12 +43,12 @@ class TestSourceDetection:
     """Kaynak satır bulma fonksiyonlarını test eder."""
 
     def test_source_from_line(self):
-        from engine_renpy import source_from_line
+        from renpy_text import source_from_line
         assert source_from_line('# mc "Hello world"') == "Hello world"
         assert source_from_line("# some comment without quotes") is None
 
     def test_find_source_before(self):
-        from engine_renpy import find_source_before
+        from renpy_text import find_source_before
         lines = [
             '# mc "Hello world"\n',
             '    mc ""\n',
@@ -56,7 +57,7 @@ class TestSourceDetection:
         assert result == "Hello world"
 
     def test_find_source_with_nvl_clear(self):
-        from engine_renpy import find_source_before
+        from renpy_text import find_source_before
         lines = [
             '# mc "Hello"\n',
             '    nvl clear\n',
@@ -70,20 +71,20 @@ class TestSkipBetweenLines:
     """Kaynak-hedef arası atlanabilir satırları test eder."""
 
     def test_empty_line(self):
-        from engine_renpy import can_skip_between_source_and_target
+        from renpy_text import can_skip_between_source_and_target
         assert can_skip_between_source_and_target("")
         assert can_skip_between_source_and_target("   ")
 
     def test_nvl_clear(self):
-        from engine_renpy import can_skip_between_source_and_target
+        from renpy_text import can_skip_between_source_and_target
         assert can_skip_between_source_and_target("    nvl clear")
 
     def test_with_statement(self):
-        from engine_renpy import can_skip_between_source_and_target
+        from renpy_text import can_skip_between_source_and_target
         assert can_skip_between_source_and_target("    with dissolve")
 
     def test_normal_line(self):
-        from engine_renpy import can_skip_between_source_and_target
+        from renpy_text import can_skip_between_source_and_target
         assert not can_skip_between_source_and_target('    mc "Hello"')
 
 
@@ -91,7 +92,7 @@ class TestLiteralEncoding:
     """Literal kodlama/çözme fonksiyonlarını test eder."""
 
     def test_encode_decode_roundtrip(self):
-        from engine_renpy import decode_literal
+        from renpy_text import decode_literal
         from engine_common import encode_literal
         original = "Merhaba dünya! Nasılsın?"
         encoded = encode_literal(original)
@@ -109,7 +110,7 @@ class TestMaskingCompatibility:
     """Ren'Py maskeleme uyumluluk fonksiyonlarını test eder."""
 
     def test_mask_renpy(self):
-        from engine_renpy import mask_text, unmask_text
+        from renpy_text import mask_text, unmask_text
         text = "Hello {b}world{/b}!"
         masked, values = mask_text(text)
         assert "XPH" in masked
@@ -117,7 +118,7 @@ class TestMaskingCompatibility:
         assert restored == text
 
     def test_mask_with_variable(self):
-        from engine_renpy import mask_text, unmask_text
+        from renpy_text import mask_text, unmask_text
         text = "Welcome [player_name], you have %s items"
         masked, values = mask_text(text)
         assert "[player_name]" in values
@@ -246,12 +247,11 @@ def _compile_game(tmp_path):
 
 
 def test_compile_errors_are_parsed_from_errors_txt():
-    import engine_renpy
     text = ("\ufeffI'm sorry, but errors were detected in your script.\n\n"
             'File "game/tl/Turkish/common.rpy", line 7: is not terminated with a newline.\n'
             "    new \"x\" \"y\n\n"
             'File "game\\script.rpy", line 12: expected statement.\n')
-    errors = engine_renpy.parse_compile_errors(text)
+    errors = renpy_compile.parse_compile_errors(text)
     assert errors == [
         {"file": "game/tl/Turkish/common.rpy", "line": 7, "message": "is not terminated with a newline."},
         {"file": "game/script.rpy", "line": 12, "message": "expected statement."}]
@@ -259,7 +259,6 @@ def test_compile_errors_are_parsed_from_errors_txt():
 
 def test_compile_check_reverts_only_broken_translation_lines(tmp_path):
     """Oyunun Ren'Py'si hata verirse hatalı çeviri satırı orijinaline döner, oyunun kendi betiğine dokunulmaz."""
-    import engine_renpy
     info, path = _compile_game(tmp_path)
     calls = []
 
@@ -272,7 +271,7 @@ def test_compile_check_reverts_only_broken_translation_lines(tmp_path):
         return 1, "\n".join(errors)
 
     logs = []
-    report = engine_renpy.compile_check(info, path.parent, logs.append, runner=fake_runner)
+    report = renpy_compile.compile_check(info, path.parent, logs.append, runner=fake_runner)
     text = path.read_text(encoding="utf-8")
     assert '    e "Hello there."\n' in text, "diyalog yorumdaki orijinaline döner"
     assert '    new "Save"\n' in text, "new satırı old metnine döner"
@@ -283,13 +282,12 @@ def test_compile_check_reverts_only_broken_translation_lines(tmp_path):
 
 
 def test_compile_check_passes_clean_translation_and_skips_without_executable(tmp_path):
-    import engine_renpy
     info, path = _compile_game(tmp_path)
-    report = engine_renpy.compile_check(info, path.parent, lambda _m: None, runner=lambda _i: (0, ""))
+    report = renpy_compile.compile_check(info, path.parent, lambda _m: None, runner=lambda _i: (0, ""))
     assert report["ok"] and report["reverted"] == 0
     info.executable = tmp_path / "yok.exe"
     logs = []
-    report = engine_renpy.compile_check(info, path.parent, logs.append)
+    report = renpy_compile.compile_check(info, path.parent, logs.append)
     assert not report["ran"] and any("atlandı" in line for line in logs)
 
 
@@ -312,7 +310,7 @@ def test_compile_check_with_a_real_renpy_game(tmp_path):
     lines[index] = lines[index].rstrip("\n") + ' "bozuk\n'
     target.write_text("".join(lines), encoding="utf-8")
     try:
-        report = engine_renpy.compile_check(info, info.tl_dir, lambda _m: None)
+        report = renpy_compile.compile_check(info, info.tl_dir, lambda _m: None)
         assert report["ran"] and report["ok"] and report["reverted"] == 1
     finally:
         target.write_text(original, encoding="utf-8")
@@ -323,8 +321,7 @@ def test_runtime_errors_from_translated_lines_are_found_and_repaired(tmp_path, m
     editörde incelenmeye düşürür ve aynı kayıt bir daha uyarı üretmez. Oyunun hata kayıtlarına dokunulmaz."""
     import os
     import time as _time
-    import app_modern
-    import engine_renpy
+    import project_store
     from test_app import make_bridge, run_sync
     root = tmp_path / "Oyun"
     tl = root / "game" / "tl" / "Turkish"
@@ -336,10 +333,10 @@ def test_runtime_errors_from_translated_lines_are_found_and_repaired(tmp_path, m
                      '  File "game/tl/Turkish/script.rpy", line 4, in script\n    e "Merhaba [isim]."\n'
                      '  File "game/tl/japanese/x.rpy", line 9, in script\n'
                      "NameError: name 'isim' is not defined\n", encoding="utf-8")
-    found = engine_renpy.runtime_translation_errors(root, "Turkish", 0)
+    found = renpy_compile.runtime_translation_errors(root, "Turkish", 0)
     assert found == [{"file": "game/tl/Turkish/script.rpy", "line": 4,
                       "message": "NameError: name 'isim' is not defined", "log": "traceback.txt"}]
-    assert engine_renpy.runtime_translation_errors(root, "Turkish", _time.time() + 60) == [], "çeviriden eski kayıt sayılmaz"
+    assert renpy_compile.runtime_translation_errors(root, "Turkish", _time.time() + 60) == [], "çeviriden eski kayıt sayılmaz"
 
     bridge = make_bridge(tmp_path, monkeypatch)
     bridge._game = {"root": str(root), "type": "renpy", "title": "Oyun", "analysis": {"advice": []}}
@@ -352,7 +349,7 @@ def test_runtime_errors_from_translated_lines_are_found_and_repaired(tmp_path, m
     run_sync(bridge, "repair_runtime_errors")
     assert '    e "Hello [name]."\n' in script.read_text(encoding="utf-8")
     assert trace.read_bytes() == before, "oyunun hata kaydına dokunulmaz"
-    review = app_modern._read_json(app_modern.review_path_for(bridge._cache_path()), [])
+    review = project_store.read_json(project_store.review_path_for(bridge._cache_path()), [])
     assert "Hello [name]." in review
     analysis = {"advice": []}
     bridge._check_runtime_errors(bridge._game, analysis, bridge._library.get(root))

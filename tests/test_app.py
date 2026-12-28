@@ -17,6 +17,10 @@ from pathlib import Path
 import pytest
 
 import app_modern
+import app_settings
+import game_analysis
+import project_store
+import user_errors
 import backup_system
 import engine_common
 import providers
@@ -64,18 +68,18 @@ def test_translation_cache_shares_dict_and_preserves_file(tmp_path):
 
 # ── Önbellek adlandırma (eski çeviriler korunmalı) ───────────────────────────
 def test_cache_path_compat_and_legacy_migration(tmp_path, monkeypatch):
-    monkeypatch.setattr(app_modern, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(project_store, "DATA_DIR", tmp_path)
     root = Path(r"C:\Games\Demo")
     base = engine_common.cache_file_for(root, tmp_path)
-    assert app_modern.cache_path_for(root, "renpy", "gemini", "tr").name == f"{base.stem}_gemini.json"
-    assert app_modern.cache_path_for(root, "renpy", "opus", "tr").name == f"{base.stem}.json"
-    assert app_modern.cache_path_for(root, "rpgmaker", "nllb", "tr").name == f"{base.stem}_rpgm_nllb.json"
+    assert project_store.cache_path_for(root, "renpy", "gemini", "tr").name == f"{base.stem}_gemini.json"
+    assert project_store.cache_path_for(root, "renpy", "opus", "tr").name == f"{base.stem}.json"
+    assert project_store.cache_path_for(root, "rpgmaker", "nllb", "tr").name == f"{base.stem}_rpgm_nllb.json"
     legacy = base.parent / f"{base.stem}_unity_gemini.json.json"
     legacy.parent.mkdir(parents=True, exist_ok=True)
     legacy.write_text('{"a": "b"}', encoding="utf-8")
-    current = app_modern.cache_path_for(root, "unity", "gemini", "tr")
+    current = project_store.cache_path_for(root, "unity", "gemini", "tr")
     assert current.name == f"{base.stem}_unity_gemini.json" and current.exists() and not legacy.exists()
-    assert app_modern.cache_path_for(root, "unity", "gemini", "de").name.endswith("_unity_gemini_de.json")
+    assert project_store.cache_path_for(root, "unity", "gemini", "de").name.endswith("_unity_gemini_de.json")
 
 
 # ── Yedek güvenliği ──────────────────────────────────────────────────────────
@@ -197,8 +201,8 @@ class FakeUi:
 
 
 def make_bridge(tmp_path, monkeypatch, **settings):
-    monkeypatch.setattr(app_modern, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(app_modern, "SETTINGS_FILE", tmp_path / "data" / "settings.json")
+    monkeypatch.setattr(project_store, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(app_settings, "SETTINGS_FILE", tmp_path / "data" / "settings.json")
     (tmp_path / "data").mkdir(exist_ok=True)
     monkeypatch.setattr(app_modern, "resolve_art", lambda *a, **k: {"appid": None, "name": None, "poster": None, "hero": None})
     bridge = app_modern.CapriBridge()
@@ -214,6 +218,11 @@ def run_sync(bridge, method, *args):
     orig = threading.Thread
 
     class Inline:
+        def __new__(cls, target=None, name=None, **kw):       # iş havuzunun kendi iş parçacıkları gerçek kalır
+            if (name or "").startswith("ThreadPoolExecutor"):
+                return orig(target=target, name=name, **kw)
+            return super().__new__(cls)
+
         def __init__(self, target=None, daemon=None, name=None, **kw):
             self.target = target
             self.name = name
@@ -276,11 +285,9 @@ class _FakeOllama(BaseHTTPRequestHandler):
         elif len(body["messages"]) == 1:                       # TranslateGemma: tek mesaj, metin 3 satır sonu sonra
             text = body["messages"][0]["content"].split("\n\n\n", 1)[1]
             data = json.dumps({"message": {"content": "\n".join(f"TR({line})" for line in text.split("\n"))}}).encode()
-        else:                                                  # genel sohbet modeli: §SEP§ ile toplu
-            text = body["messages"][1]["content"].split("\n\n", 1)[1]
-            parts = [p.strip() for p in text.split("§SEP§")]
-            out = "\n§SEP§\n".join(f"TR({p})" for p in parts)
-            data = json.dumps({"message": {"content": out}}).encode()
+        else:                                                  # genel sohbet modeli: numaralı JSON ile toplu
+            asked = json.loads(body["messages"][1]["content"].split("\n\n", 1)[1])
+            data = json.dumps({"message": {"content": json.dumps({n: f"TR({t})" for n, t in asked.items()})}}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -291,7 +298,12 @@ class _FakeOllama(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def fake_ollama():
+def fake_ollama(monkeypatch):
+    """Sahte "TR(…)" çevirisi kaynağın İngilizcesini taşır; dil denetimi onu gerçek bir çeviri gibi kabul eder."""
+    import translation_check
+    real = translation_check.problem
+    monkeypatch.setattr(translation_check, "problem",
+                        lambda src, tr, lang="tr": "" if "TR(" in tr else real(src, tr, lang))
     server = HTTPServer(("127.0.0.1", 0), _FakeOllama)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_port}"
@@ -345,7 +357,7 @@ def test_game_update_after_translation_is_detected_and_old_backups_are_not_resto
     entry = bridge._library.get(game)
     assert entry["status"] == "translated" and entry["files_stamp"]
     run_sync(bridge, "analyze", True)                      # değişiklik yoksa uyarı yok
-    assert app_modern.OUTDATED_NOTE not in [a["text"] for a in bridge._game["analysis"].get("advice", [])]
+    assert game_analysis.OUTDATED_NOTE not in [a["text"] for a in bridge._game["analysis"].get("advice", [])]
     for backup in (game / "_capri_backups").iterdir():     # yedek güncellemeden önce alınmıştı
         os.utime(backup, (_time.time() - 3600, _time.time() - 3600))
     data = game / "www/data/Map001.json"                   # güncelleme: dosya yeniden yazıldı (İngilizce, yeni sürüm)
@@ -354,8 +366,8 @@ def test_game_update_after_translation_is_detected_and_old_backups_are_not_resto
     run_sync(bridge, "analyze", True)
     entry = bridge._library.get(game)
     assert entry["status"] == "analyzed" and entry["files_changed_at"]
-    assert bridge._game["analysis"]["advice"][0]["text"] == app_modern.OUTDATED_NOTE
-    with pytest.raises(app_modern.UserError):
+    assert bridge._game["analysis"]["advice"][0]["text"] == game_analysis.OUTDATED_NOTE
+    with pytest.raises(user_errors.UserError):
         bridge._restore_originals(bridge._game)            # eski sürüm yedeği "orijinal" sayılmaz
     assert "wanderer" in data.read_text(encoding="utf-8"), "yeni sürüm dosyası eski yedekle ezilmedi"
 
@@ -473,14 +485,14 @@ def test_corrupt_project_list_is_kept_aside_instead_of_overwritten(tmp_path):
 
 
 def test_settings_file_with_wrong_shape_falls_back_to_defaults(tmp_path, monkeypatch):
-    monkeypatch.setattr(app_modern, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app_settings, "SETTINGS_FILE", tmp_path / "settings.json")
     (tmp_path / "settings.json").write_text("[1, 2, 3]", encoding="utf-8")
     settings = app_modern.load_settings()
     assert settings["target"] and settings["backup"] is True
 
 
 def test_adult_glossary_is_on_by_default_and_turned_on_once_for_old_installs(tmp_path, monkeypatch):
-    monkeypatch.setattr(app_modern, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(app_settings, "SETTINGS_FILE", tmp_path / "settings.json")
     assert app_modern.load_settings()["nsfw"] is True                       # yeni kurulum
     (tmp_path / "settings.json").write_text('{"nsfw": false}', encoding="utf-8")
     old = app_modern.load_settings()

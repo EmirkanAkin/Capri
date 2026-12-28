@@ -118,7 +118,15 @@ def wolf_width(text: str) -> int:
     return char_units(_WOLF_CODE.sub("", _WOLF_ICON.sub("\u3000", text)))
 
 
-WIDTH_FUNCS = {"rpgmaker": rpgm_width, "renpy": renpy_width, "wolf": wolf_width}
+def rpgm2k_width(text: str) -> int:
+    """RPG Maker 2000 / 2003 satırının genişliği (yarım genişlik harf): kodlar yer tutmaz, \\n[1] bir ad, $A geniş bir simgedir."""
+    text = re.sub(r"\\[Nn]\[[^\]]*\]", "x" * 8, text)
+    text = re.sub(r"\\[Vv]\[[^\]]*\]", "x" * 4, text).replace("\\_", "x").replace("\\$", "x" * 6).replace("\\\\", "x")
+    text = re.sub(r"\$[A-Za-z](?![A-Za-z])", "xx", text)
+    return char_units(re.sub(r"\\[A-Za-z]\[[^\]\r\n]*\]|\\[!.|^><]", "", text))
+
+
+WIDTH_FUNCS = {"rpgmaker": rpgm_width, "renpy": renpy_width, "wolf": wolf_width, "rpgm2k": rpgm2k_width}
 
 
 # ── Satır kaydırma (kendiliğinden kaydırmayan motorlar) ────────────────────────────
@@ -315,6 +323,9 @@ def _pages(count: int, rows: int) -> int:
     return -(-count // rows) if rows else 1
 
 
+_LABEL_LINE = re.compile(r"[^\s:：][:：]\s*$")        # tek başına "Emma:" satırı: konuşma onun yanına kaymaz
+
+
 def layout_message(sources: list, target: str, limit: int, rows: int, width=None) -> list:
     """Bütün olarak çevrilen bir mesajın satırları, sayfalara bölünmüş: [[satır, …], …]. Mesaj penceresi kendiliğinden
     kaydırmaz: çevirinin satır sonları korunur, pencereyi aşan satır kelime sınırından bölünür; satırlar pencereye
@@ -332,7 +343,8 @@ def layout_message(sources: list, target: str, limit: int, rows: int, width=None
     if not tagged and any(width(ln) > limit for ln in lines):
         kept = [part for ln in lines for part in (_break_line(ln, limit, width) if width(ln) > limit else [ln])]
         if rows and len(lines) > 1:                        # baştan akıtmak daha az sayfa tutuyorsa o seçilir
-            flowed = _break_line(" ".join(ln.strip() for ln in lines if ln.strip()), limit, width)
+            label = 1 if len(sources) > 1 and all(_LABEL_LINE.search(ls[0]) for ls in (sources, lines)) else 0
+            flowed = lines[:label] + _break_line(" ".join(ln.strip() for ln in lines[label:] if ln.strip()), limit, width)
             if _pages(len(flowed), rows) < _pages(len(kept), rows):
                 kept = flowed
         # Kaynak pencereyi çok aşıyorsa oyun belki kendisi kaydırıyordur: bölmek o zaman da zararsızdır, yeter ki
@@ -456,7 +468,7 @@ def renpy_dialogue_units(game_dir: Path) -> int:
 
 def renpy_limits(game_dir: Path, tl_dir: Path) -> Dict[str, int]:
     """Çeviri dosyalarındaki diyalog satırlarının (old/new arayüz metinleri değil) sınırı."""
-    from engine_renpy import source_from_line
+    from renpy_text import source_from_line
     limit = renpy_dialogue_units(game_dir)
     limits: Dict[str, int] = {}
     for path in sorted(Path(tl_dir).rglob("*.rpy")) if Path(tl_dir).is_dir() else []:
@@ -518,5 +530,5 @@ def load_limits(path: Path) -> Dict[str, int]:
 
 __all__ = ["char_units", "rpgm_width", "renpy_width", "rpgm_message_units", "rpgm_limits", "renpy_box",
            "renpy_dialogue_units", "renpy_limits", "overflowing", "too_long", "describe",
-           "save_limits", "load_limits", "WRAP_TAGS", "rpgm_message_rows", "layout_message", "fit_lines", "split_even", "rpgm_line_units", "wolf_width", "wrap_budgets", "wrap_text", "WIDTH_FUNCS",
+           "save_limits", "load_limits", "WRAP_TAGS", "rpgm_message_rows", "layout_message", "fit_lines", "split_even", "rpgm_line_units", "wolf_width", "rpgm2k_width", "wrap_budgets", "wrap_text", "WIDTH_FUNCS",
            "font_measure", "rpgm_font_file", "rpgm_measure"]

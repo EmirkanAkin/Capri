@@ -12,6 +12,11 @@ from pathlib import Path
 import pytest
 
 import app_modern
+import game_analysis
+import translation_job
+import library_scan
+import game_terms
+import project_store
 import archives
 import engine_godot as eg
 import engine_wolf as ew
@@ -48,7 +53,7 @@ def test_combined_term_check_matches_the_old_per_term_check():
         tr = random.choice([src, src.replace("Mary", "Meri"), src.replace("castle", "saray"), "çeviri " + src.lower(),
                             src.replace("İstanbul", "Ankara"), ""])
         cache[src] = tr
-    assert app_modern.term_inconsistencies(cache, terms) == _old_term_inconsistencies(cache, terms)
+    assert game_terms.term_inconsistencies(cache, terms) == _old_term_inconsistencies(cache, terms)
 
 
 # ── F2 / F15: kuyruk ────────────────────────────────────────────────────────
@@ -97,7 +102,7 @@ def test_editor_context_is_read_once_per_change(tmp_path, monkeypatch):
     bridge = make_bridge(tmp_path, monkeypatch, model="gemini")
     bridge._select_game(str(make_rpgmaker_game(tmp_path / "g")))
     run_sync(bridge, "analyze")
-    app_modern._write_json(bridge._cache_path(), {"The king is waiting for you.": "Kral seni bekliyor."})
+    project_store.write_json(bridge._cache_path(), {"The king is waiting for you.": "Kral seni bekliyor."})
     calls = []
     real = text_fit.load_limits
     monkeypatch.setattr(text_fit, "load_limits", lambda p: calls.append(p) or real(p))
@@ -128,7 +133,7 @@ def test_renpy_without_translation_folder_is_not_reanalyzed(tmp_path, monkeypatc
 def test_editor_search_uses_prefolded_text(tmp_path, monkeypatch):
     bridge = make_bridge(tmp_path, monkeypatch, model="gemini")
     bridge._select_game(str(make_rpgmaker_game(tmp_path / "g")))
-    app_modern._write_json(bridge._cache_path(), {"İstanbul gate": "İstanbul kapısı", "Other": "Diğer"})
+    project_store.write_json(bridge._cache_path(), {"İstanbul gate": "İstanbul kapısı", "Other": "Diğer"})
     assert [i["src"] for i in bridge.editor_load("gemini", query="KAPISI".replace("I", "ı"))["items"]] == ["İstanbul gate"]
     assert [i["src"] for i in bridge.editor_load("gemini", query="diğer")["items"]] == ["Other"]
     assert bridge.editor_load("gemini", query="\0")["total"] == 0, "ayraç aramayı karıştırmaz"
@@ -138,11 +143,12 @@ def test_translation_end_reads_the_cache_once(tmp_path, monkeypatch):
     bridge = make_bridge(tmp_path, monkeypatch, model="gemini")
     bridge._select_game(str(make_rpgmaker_game(tmp_path / "g")))
     cache_path = bridge._cache_path()
-    monkeypatch.setattr(bridge, "_translate_rpgmaker", lambda g, f: app_modern._write_json(cache_path, {"A": "B"}) or 1)
+    monkeypatch.setattr(bridge, "_translate_rpgmaker", lambda g, f: project_store.write_json(cache_path, {"A": "B"}) or 1)
     monkeypatch.setattr(bridge, "_check_model_ready", lambda *_: None)
     reads = []
-    real = app_modern._read_json
-    monkeypatch.setattr(app_modern, "_read_json", lambda p, d: (reads.append(Path(p)) if Path(p) == cache_path else None) or real(p, d))
+    real = project_store.read_json
+    for module in (app_modern, game_analysis, translation_job):
+        monkeypatch.setattr(module, "read_json", lambda p, d: (reads.append(Path(p)) if Path(p) == cache_path else None) or real(p, d))
     run_sync(bridge, "translate")
     after_write = reads[reads.index(cache_path):] if cache_path in reads else []
     assert 0 < len(after_write) <= 2, f"önbellek {len(after_write)} kez okundu"
@@ -152,7 +158,7 @@ def test_translation_end_reads_the_cache_once(tmp_path, monkeypatch):
 def test_scan_reuses_line_counts_of_unchanged_games(tmp_path, monkeypatch):
     game = {"path": str(make_rpgmaker_game(tmp_path / "g")), "engine": "rpgmaker", "title": "G"}
     counted = []
-    monkeypatch.setattr(app_modern, "quick_line_count", lambda g: counted.append(1) or 7)
+    monkeypatch.setattr(library_scan, "quick_line_count", lambda g: counted.append(1) or 7)
     first = dict(game)
     app_modern.CapriBridge._scan_line_count(first, None)
     second = dict(game)
@@ -282,5 +288,5 @@ def test_json_writes_go_through_the_atomic_helper(tmp_path, monkeypatch):
     seen = []
     real = fileio.atomic_write
     monkeypatch.setattr(fileio, "atomic_write", lambda path, *a, **k: seen.append(Path(path).name) or real(path, *a, **k))
-    app_modern._write_json(tmp_path / "x.json", {"a": 1})
+    project_store.write_json(tmp_path / "x.json", {"a": 1})
     assert seen == ["x.json"] and json.loads((tmp_path / "x.json").read_text(encoding="utf-8")) == {"a": 1}

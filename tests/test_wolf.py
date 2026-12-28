@@ -70,7 +70,7 @@ def make_common(utf8=False, v3=False):
     ev += b"\x8f" + struct.pack("<I", 0) + struct.pack("<I", 0) + struct.pack("<I", 0) + struct.pack("<I", 0) + bytes(0x1D)
     ev += b"".join(s("", utf8) for _ in range(100)) + b"\x91" + s("", utf8) + b"\x91"
     body = struct.pack("<I", 1) + ev + b"\x8a"
-    magic = bytearray(wf.COMMON_MAGIC)
+    magic = bytearray(b"W\x00\x00OL\x00FC\x00")
     if utf8:
         magic[5] = 0x55
     head = b"\x00" + bytes(magic) + bytes([0x93 if v3 else 0x8f])
@@ -167,7 +167,7 @@ def make_common_with(items, utf8=True):
     ev += b"\x8f" + struct.pack("<I", 0) + struct.pack("<I", 0) + struct.pack("<I", 0) + struct.pack("<I", 0) + bytes(0x1D)
     ev += b"".join(s("", utf8) for _ in range(100)) + b"\x91" + s("", utf8) + b"\x91"
     body = struct.pack("<I", 1) + ev + b"\x8a"
-    magic = bytearray(wf.COMMON_MAGIC)
+    magic = bytearray(b"W\x00\x00OL\x00FC\x00")
     if utf8:
         magic[5] = 0x55
     head = b"\x00" + bytes(magic) + bytes([0x93])

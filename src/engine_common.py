@@ -22,6 +22,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from batch_request import numbered, numbered_answer
+from menu_terms import menu_terms
+
 # ── Tip takma adları ─────────────────────────────────────────────────────────
 LogFn = Callable[[str], None]
 ProgressFn = Callable[[int, int], None]
@@ -32,77 +35,6 @@ class TranslationCancelled(Exception):
 
 # ── Maske sabitleri ──────────────────────────────────────────────────────────
 MASK_TOKEN = re.compile(r"XPH(\d{3})X")
-
-# ── Yerleşik Türkçe sözlük (her iki motor için ortak) ────────────────────────
-BUILTIN_GLOSSARY: dict[str, str] = {
-    "Save": "Kaydet",
-    "Load": "Yükle",
-    "Settings": "Ayarlar",
-    "Preferences": "Tercihler",
-    "Gallery": "Galeri",
-    "Replay": "Tekrar Oynat",
-    "History": "Geçmiş",
-    "Skip": "Atla",
-    "Auto": "Otomatik",
-    "Continue": "Devam Et",
-    "Start": "Başla",
-    "Main Menu": "Ana Menü",
-    "Quit": "Çıkış",
-    "Yes": "Evet",
-    "No": "Hayır",
-    "Return": "Geri Dön",
-    "Back": "Geri",
-    "About": "Hakkında",
-    "Help": "Yardım",
-    "Language": "Dil",
-    "Tasks": "Görevler",
-    "Task": "Görev",
-    "Quest": "Görev",
-    "Quests": "Görevler",
-    "Objectives": "Hedefler",
-    "Objective": "Hedef",
-    "Notifications": "Bildirimler",
-    "Notification": "Bildirim",
-    "Messages": "Mesajlar",
-    "Message": "Mesaj",
-    "Contacts": "Kişiler",
-    "Contact": "Kişi",
-    "Inventory": "Envanter",
-    "Map": "Harita",
-    "Journal": "Günlük",
-    "Hints": "İpuçları",
-    "Hint": "İpucu",
-    "Money": "Para",
-    "Stats": "İstatistikler",
-    "Status": "Durum",
-    "Relationship": "İlişki",
-    "Reputation": "İtibar",
-    "Location": "Konum",
-    "Morning": "Sabah",
-    "Afternoon": "Öğleden sonra",
-    "Evening": "Akşam",
-    "Night": "Gece",
-    "Day": "Gün",
-    "Delete": "Sil",
-    "Confirm": "Onayla",
-    "Cancel": "İptal",
-    "Close": "Kapat",
-    "Next": "Sonraki",
-    "Previous": "Önceki",
-    "New Game": "Yeni Oyun",
-    "Quick Save": "Hızlı Kaydet",
-    "Quick Load": "Hızlı Yükle",
-    "Fullscreen": "Tam Ekran",
-    "Window": "Pencere",
-    "Display": "Görüntü",
-    "Music Volume": "Müzik Seviyesi",
-    "Sound Volume": "Ses Efekti Seviyesi",
-    "Voice Volume": "Konuşma Seviyesi",
-    "Text Speed": "Metin Hızı",
-    "Mute All": "Tümünü Sustur",
-    "Phone": "Telefon",
-    "OK": "Tamam",
-}
 
 # İngilizce sık kullanılan kelimeler — kalıntı oranı hesabı için
 _COMMON_ENGLISH_WORDS = {
@@ -247,6 +179,16 @@ def unmask_text(text: str, values: list[str]) -> str | None:
     return text
 
 
+def plain_percents(source: str, target: str) -> str:
+    """Yüzdenin yeri dile göre değişir ("15%" → "%15"); RPG Maker'da %15 aynı zamanda oyunun doldurduğu bir yerdir.
+    Kaynakta yalnızca yüzde varsa hedefteki "%15" etiket sayılmaz. Kaynakta %1 gibi bir yer de varsa oyun metni
+    biçimler ve %15'i boş bir yer sanır; o zaman dokunulmaz."""
+    if "%" not in source or re.search(r"%\d", source) or not re.search(r"\d\s?%", source):
+        return target
+    numbers = set(re.findall(r"\d+", source))
+    return re.sub(r"%(\d+)", lambda m: m.group(1) if m.group(1) in numbers else m.group(0), target)
+
+
 def protected_content_valid(
     source: str, target: str, pattern: re.Pattern
 ) -> bool:
@@ -257,7 +199,7 @@ def protected_content_valid(
         target = str(target) if target is not None else ""
     return (
         collections.Counter(pattern.findall(source))
-        == collections.Counter(pattern.findall(target))
+        == collections.Counter(pattern.findall(plain_percents(source, target)))
         and not re.search(r"XPH\d", target, flags=re.IGNORECASE)
     )
 
@@ -278,8 +220,8 @@ def english_residue_ratio(text: str, pattern: re.Pattern | None = None) -> float
 def load_glossary(
     path: Path | None, builtin: dict[str, str] | None = None
 ) -> dict[str, str]:
-    """Yerleşik sözlük + özel JSON sözlüğünü yükle."""
-    glossary = dict(builtin or BUILTIN_GLOSSARY)
+    """Hazır menü sözlüğü (menu_terms, Türkçe) + özel JSON sözlüğünü yükle."""
+    glossary = dict(menu_terms("tr") if builtin is None else builtin)
     if path and path.exists():
         try:
             custom = json.loads(path.read_text(encoding="utf-8"))
@@ -307,15 +249,6 @@ class Glossary:
     def lookup(self, text: str) -> str | None:
         """Tam eşleşme ara."""
         return self.entries.get(text)
-
-    def apply_all(self, text: str) -> str:
-        """Metin içindeki tüm sözlük eşleşmelerini uygula."""
-        result = text
-        for source, target in sorted(
-            self.entries.items(), key=lambda x: -len(x[0])
-        ):
-            result = result.replace(source, target)
-        return result
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -377,14 +310,21 @@ class TranslationCache:
 
     def get_fuzzy(self, key: str, threshold: float = 0.75) -> str | None:
         """
-        Bulanık eşleştirme ile en yakın önbellek kaydını bul.
-        Eşik altındaysa None döner. Eşit benzerlikte önbelleğe önce eklenen kayıt kazanır.
+        Bulanık eşleştirme ile en yakın önbellek kaydının çevirisi. Eşik altındaysa None döner.
         """
         if not self._data or not key:
             return None
         # Kısa metinlerde tam eşleşme gereksin
         if len(key) < 6:
             return self._data.get(key)
+        found = self.nearest(key, threshold)
+        return found[1] if found else None
+
+    def nearest(self, key: str, threshold: float = 0.75, other: bool = False) -> tuple[str, str] | None:
+        """En benzer kayıt: (kaynak, çeviri). other: satırın kendisi sayılmaz. Eşit benzerlikte önbelleğe önce eklenen
+        kayıt kazanır."""
+        if not self._data or not key:
+            return None
         key_lower = key.lower()
         key_len = len(key_lower)
         by_len, lens = self._length_index()
@@ -407,6 +347,8 @@ class TranslationCache:
             if bound < threshold or bound < best_ratio:
                 break
             for order, source, source_lower in by_len[length]:
+                if other and source == key:
+                    continue
                 if bound == best_ratio and order > best_order:
                     continue
                 matcher.set_seq2(source_lower)
@@ -418,7 +360,7 @@ class TranslationCache:
                     continue
                 if data.get(source):        # çevirisi sonradan boşaltılmış kayıtlar sayılmaz
                     best_ratio, best_order, best_source = ratio, order, source
-        return data[best_source] if best_source is not None else None
+        return (best_source, data[best_source]) if best_source is not None else None
 
     def _length_index(self) -> tuple[dict[int, list[tuple[int, str, str]]], list[int]]:
         """get_fuzzy için {uzunluk: [(ekleme sırası, kaynak, küçük harfli kaynak)]} dizini. Sözlük paylaşıldığı için
@@ -471,7 +413,7 @@ class FontChecker:
         Font dosyasını tarayarak hedef dilin karakterlerini (varsayılan Türkçe) kontrol eder.
         TTF/OTF cmap tablosunu okur.
         """
-        chars = set(chars) if chars else _TURKISH_CHARS
+        chars = _TURKISH_CHARS if chars is None else set(chars)
         font_path = Path(font_path)
         result: dict[str, Any] = {
             "path": str(font_path),
@@ -759,7 +701,7 @@ class _Ct2Tokenizer:
 class TranslationEngine:
     """
     Yerel çeviri motoru — OPUS veya NLLB modeli ile toplu çeviri.
-    Maskeleme, sözlük, önbellek ve TM entegreli.
+    Maskeleme, sözlük ve önbellek entegreli.
     """
 
     def __init__(
@@ -949,7 +891,8 @@ class TranslationEngine:
     ) -> dict[str, str]:
         """
         Kaynak metinleri toplu olarak çevir.
-        Önbellek, sözlük ve TM desteği dahil.
+        Önbellek ve sözlük desteği dahil. Benzer satırın çevirisi kendiliğinden kullanılmaz ("Let's go left" →
+        "Sağa gidelim" olurdu); editörün karşılaştırma kutusunda öneri olarak gösterilir (TranslationCache.nearest).
         Dönen dict: {kaynak: çeviri}
         """
         import collections as _collections
@@ -975,12 +918,6 @@ class TranslationEngine:
             if self.cache and source in self.cache:
                 results[source] = self.cache.get(source)
                 continue
-            # TM bulanık eşleşme
-            if self.cache:
-                fuzzy = self.cache.get_fuzzy(source, threshold=0.85)
-                if fuzzy is not None:
-                    results[source] = fuzzy
-                    continue
             # Harf içermeyen teknik metinleri atla
             if not re.search(r"[^\W\d_]", source):
                 results[source] = source
@@ -1208,13 +1145,11 @@ def translategemma_prompt(text: str, source: str, target: str) -> str:
 
 
 def hymt_prompt(text: str, source: str, target: str) -> str:
-    """tencent/Hy-MT2 model kartındaki resmi İngilizce istem (dil adıyla; Hy-MT2'de sistem istemi yoktur). Metinde
-    Capri'nin etiket maskeleri (XPH000X) varsa kartın "ayraç" istemi kullanılır."""
+    """Tencent Hy-MT2 / Hy-MT3 için model kartındaki İngilizce istem (dil adıyla; sistem istemi yoktur). Kartın "ayraç"
+    istemi etiketli satırda da kullanılmaz: 1,8B'lik modeller 24 satırın 12-18'inde o talimatı da çevirip yanıta yazdı
+    (28 Aralık 2026). Düz istemde talimat hiç karışmadı, maskeler (XPH000X) 48 satırda en çok bir kez kayboldu; kaybolanı
+    OllamaTranslationEngine parça parça çevirir."""
     t_name = {"zh-CN": "Chinese", "zh": "Chinese", "zh-hans": "Chinese", "zh-TW": "Traditional Chinese"}.get(target)         or _language_name(target)
-    if MASK_TOKEN.search(text):
-        return (f"Please accurately translate the following text into {t_name}.\nYou must retain the exact same number "
-                f"of delimiters in the translation. Strictly do not omit, escape, or translate these symbols, and pay "
-                f"close attention to their placement.\n\n{text}")
     return (f"Translate the following text into {t_name}. Note that you should only output the translated result "
             f"without any additional explanation:\n\n{text}")
 
@@ -1301,25 +1236,20 @@ class OllamaTranslationEngine:
 
     Gereksinim: Ollama kurulu ve çalışıyor olmalı (https://ollama.com).
     Önerilen modeller OLLAMA_PRESETS'te: TranslateGemma (bağlamlı) ve MiLMMT (tek satır). Çeviri modelleri kendi
-    istem biçimleriyle çağrılır; genel sohbet modelleri (§SEP§ ile ayrılmış toplu istem) de desteklenir.
+    istem biçimleriyle çağrılır; genel sohbet modellerine satırlar numaralı bir JSON nesnesiyle gider ve yanıt sırayla
+    değil numarayla eşlenir (model bir satırı atlayınca sonrakiler kaymaz). Her yanıt denetlenir: etiketi bozuk, boş ya
+    da kaynak dilde kalmış satır tek başına yeniden istenir; yine olmazsa çevrilemedi sayılır.
     """
 
-    _SEP = "§SEP§"
-
-    _SYSTEM_PROMPT_OTHER = (
-        "\n\nKeep game codes such as \\C[1] \\V[2] {PlayerName} [name] %s exactly as they are. "
-        "Write only the translations and separate each one with the exact token §SEP§."
-    )
-    _SYSTEM_PROMPT = (
-        "Sen profesyonel bir İngilizce→Türkçe çevirmensin. "
-        "Metinleri doğal, akıcı, günlük konuşma diline uygun Türkçeye çevir. "
+    _RULES_TR = (
+        "Sen profesyonel bir oyun çevirmenisin. Metinleri doğal, akıcı, günlük konuşma diline uygun Türkçeye çevir. "
         "KURALLAR: "
-        "1) Sadece çevirileri yaz, başka hiçbir şey ekleme. "
+        "1) Verilen JSON nesnesindeki her değeri çevir; aynı anahtarlarla geçerli bir JSON nesnesi döndür, başka hiçbir "
+        "şey yazma. "
         "2) Tonu koru: argo→argo, resmi→resmi, samimi→samimi. "
-        "3) Karakter adlarını ve oyun terimlerini değiştirme. "
-        "4) \\C[1] \\V[2] {PlayerName} [name] %s gibi oyun kodlarını OLDUĞU GİBİ bırak. "
-        "5) Yetişkin içerikte tıbbi terimler yerine günlük Türkçe kullan. "
-        "6) Her çeviriyi tam olarak §SEP§ belirteciyle ayır."
+        "3) Karakter adlarını değiştirme. "
+        "4) XPH000X, \\C[1], {PlayerName}, [name], %s gibi oyun kodlarını OLDUĞU GİBİ bırak. "
+        "5) Yetişkin içerikte tıbbi terimler yerine günlük Türkçe kullan."
     )
 
     def __init__(
@@ -1355,7 +1285,7 @@ class OllamaTranslationEngine:
             self.batch_size = min(self.batch_size, 12)   # blok başına satır: bağlam için yeterli, kayma riski düşük
 
     def _api_batch(self, texts: list) -> list:
-        """Toplu çeviri: modelin ailesine göre (çeviri modeli → resmi istem biçimi; sohbet modeli → §SEP§)."""
+        """Toplu çeviri: modelin ailesine göre (çeviri modeli → resmi istem biçimi; sohbet modeli → numaralı JSON)."""
         if self.family == "translategemma":
             return self._translategemma_block(texts)
         if self.family in ("milmmt", "hymt", "gemma4"):   # dahili sunucuda metin başına istek (resmi istem)
@@ -1381,60 +1311,85 @@ class OllamaTranslationEngine:
         if len(texts) > 1 and not any("\n" in t for t in texts):
             raw = self._send("\n".join(texts), timeout=600)
             lines = [line.strip() for line in raw.splitlines() if line.strip()]
-            if len(lines) == len(texts):
+            if len(lines) != len(texts):
+                self.log(f"TranslateGemma bloğu {len(texts)} yerine {len(lines)} satır döndü; satır satır çevriliyor")
+            elif any(set(MASK_TOKEN.findall(line)) - set(MASK_TOKEN.findall(text)) for text, line in zip(texts, lines)):
+                self.log("TranslateGemma bloğunda etiketler başka satıra kaydı; satır satır çevriliyor")
+            else:
                 return lines
-            self.log(f"TranslateGemma bloğu {len(texts)} yerine {len(lines)} satır döndü; satır satır çevriliyor")
         return [self._one(text) for text in texts]
 
     def _chat_batch(self, texts: list) -> list:
-        """Birden fazla metni tek API çağrısıyla çevir, §SEP§ ile ayırır."""
-        import json as _j
-        import urllib.request as _r
-
-        sep = self._SEP
-        body = ("\n" + sep + "\n").join(texts)
-        msg = (
-            f"{len(texts)} metni sıraya göre Türkçeye çevir. "
-            f"Her çeviriyi '{sep}' ile ayır, başka HİÇBİR ŞEY EKLEME:\n\n{body}"
-        )
+        """Birden fazla metni tek API çağrısıyla çevirir: {"1": metin, …} gider, aynı numaralarla geri gelir."""
+        import translation_plan
+        ask = (f"Bu JSON nesnesindeki {len(texts)} metni Türkçeye çevir:" if self.target_lang == "tr" else
+               f"Translate the {len(texts)} texts in this JSON object into {_language_name(self.target_lang)}:")
         total_chars = sum(len(t) for t in texts)
-        payload = _j.dumps({
+        data = _ollama_post(self.host, "/api/chat", {
             "model": self.model_name,
             "messages": [
-                {"role": "system", "content": self._system_prompt()},
-                {"role": "user",   "content": msg},
+                {"role": "system", "content": self._system_prompt()
+                 + translation_plan.current().brief.note(texts, self.target_lang, lines=False)},
+                {"role": "user", "content": f"{ask}\n\n{numbered(texts)}"},
             ],
             "stream": False,
+            "format": "json",
             "options": {
                 "temperature": self.temperature,
                 "num_predict": min(8192, max(512, total_chars * 4)),
-                "num_ctx":     max(8192, ollama_context(total_chars * 2)),   # kademeli: model yeniden yüklenmez
+                "num_ctx": max(8192, ollama_context(total_chars * 2)),   # kademeli: model yeniden yüklenmez
             },
-        }).encode("utf-8")
-
-        req = _r.Request(
-            f"{self.host}/api/chat",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with _r.urlopen(req, timeout=600) as r:
-            raw = _j.loads(r.read())["message"]["content"].strip()
-
-        parts = [p.strip() for p in raw.split(sep)]
-        while len(parts) < len(texts):
-            parts.append("")
-        return parts[:len(texts)]
+        })
+        answer = numbered_answer((data.get("message") or {}).get("content") or "")
+        return [answer.get(n, "") for n in range(1, len(texts) + 1)]
 
     def _system_prompt(self) -> str:
         if self.target_lang == "tr":
-            return self._SYSTEM_PROMPT
-        from languages import build_system_instruction
-        return build_system_instruction(self.target_lang, self.source_lang, "video game") + self._SYSTEM_PROMPT_OTHER
+            return self._RULES_TR
+        name = _language_name(self.target_lang)
+        return (f"You are a professional video game translator. Translate into natural, fluent, conversational {name}. RULES: "
+                "1) Translate every value of the given JSON object and return a valid JSON object with the same keys and "
+                "nothing else. 2) Keep the tone. 3) Do not translate character names. "
+                "4) Keep game codes such as XPH000X, \\C[1], {PlayerName}, [name] and %s exactly as they are.")
 
-    def translate_batch(self, sources: list, progress=None, tracker=None) -> dict:
-        """Toplu çeviri — önbellek+sözlük filtresi, ardından BATCH_SIZE'lık API çağrıları."""
+    def _checked(self, src: str, masked: str, vals: list, tr: str) -> str:
+        """Modelin yanıtı, etiketleri yerine konmuş hâliyle; boşsa, etiketi bozuksa ya da kaynak dilde kaldıysa ""."""
+        import translation_check
+        if tr and vals:
+            tr = unmask_text(tidy_mask_spacing(masked, tr), vals) or ""
+            if tr and self.pattern and not protected_content_valid(src, tr, self.pattern):
+                tr = ""
+        return "" if not tr or translation_check.problem(src, tr, self.target_lang) else tr
+
+    def _by_parts(self, src: str) -> str:
+        """Etiketi hiç koruyamayan modelde son çare: etiketlerin arasındaki metinler ayrı ayrı çevrilir."""
+        out = []
+        for part in self.pattern.split(src):
+            if part and not self.pattern.fullmatch(part) and re.search(r"[^\W\d_]", part):
+                text = self._one(part.strip())
+                if not text:
+                    return ""
+                part = part[:len(part) - len(part.lstrip())] + text + part[len(part.rstrip()):]
+            out.append(part or "")
+        return "".join(out)
+
+    def _alone(self, src: str, masked: str, vals: list) -> str:
+        """Partide geçersiz gelen satır tek başına istenir."""
+        found = ""
+        if self.batch_size > 1 and self.family in ("translategemma", "chat"):     # öbürleri zaten tek tek gidiyor
+            found = self._checked(src, masked, vals, self._one(masked))
+        if not found and vals and self.pattern and self.pattern.groups == 1:
+            found = self._checked(src, src, [], self._by_parts(src))
+            if found and not protected_content_valid(src, found, self.pattern):
+                found = ""
+        return found
+
+    def translate_batch(self, sources: list, progress=None, tracker=None, failed_out: set | None = None) -> dict:
+        """Toplu çeviri — önbellek+sözlük filtresi, ardından BATCH_SIZE'lık API çağrıları. Çevrilemeyen satır kaynağıyla
+        döner, failed_out'a eklenir ve belleğe yazılmaz (sonraki çeviride yeniden denenir)."""
+        import unchanged
         results: dict = {}
+        failed = failed_out if failed_out is not None else set()
 
         if tracker:
             tracker.start(len(sources))
@@ -1485,26 +1440,19 @@ class OllamaTranslationEngine:
                 self.log(f"Ollama hata (batch {bi}/{total_batches}): {e} — orijinal bırakılıyor")
                 for _, src, _, _ in chunk:
                     results[src] = src
+                    failed.add(src)
                     if tracker: tracker.advance()
                 done += len(chunk)
                 if progress: progress(done, len(sources))
                 continue
 
             for (_, src, masked, vals), tr in zip(chunk, translations):
-                if not tr:
-                    results[src] = src
-                elif vals:
-                    restored = unmask_text(tidy_mask_spacing(masked, tr), vals)
-                    ok = restored and (
-                        not self.pattern
-                        or protected_content_valid(src, restored, self.pattern)
-                    )
-                    results[src] = restored if ok else src
-                else:
-                    results[src] = tr
-
-                if self.cache and results[src] != src:
-                    self.cache.set(src, results[src])
+                good = self._checked(src, masked, vals, tr) or self._alone(src, masked, vals)
+                results[src] = good or src
+                if not good:
+                    failed.add(src)
+                elif self.cache:
+                    self.cache.set(src, good)
                 if tracker:
                     tracker.advance()
 
@@ -1516,6 +1464,18 @@ class OllamaTranslationEngine:
                 f"{done}/{len(sources)} metin | "
                 f"{tracker.eta_str() if tracker else ''}"
             )
+
+        # Aynen dönen sıradan satırlar ("Kitchen") bu kez tek başlarına istenir
+        if self.family in ("translategemma", "chat") and self.batch_size > 1:
+            known = {**(self.cache.data if self.cache else {}), **results}
+            again = set(unchanged.untranslated([x[1] for x in pending], known, self.target_lang, failed))
+            for _, src, masked, vals in pending:
+                if src in again:
+                    if progress: progress(done, len(sources))          # "Durdur" burada da çalışsın
+                    second = self._checked(src, masked, vals, self._one(masked))
+                    if second and second != src:
+                        results[src] = second
+                        if self.cache: self.cache.set(src, second)
 
         if self.cache:
             self.cache.save()

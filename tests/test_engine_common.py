@@ -86,12 +86,6 @@ class TestGlossary:
         assert g.lookup("Load") == "Yükle"
         assert g.lookup("Unknown") is None
 
-    def test_apply_all(self):
-        g = Glossary({"Save": "Kaydet", "Load": "Yükle"})
-        result = g.apply_all("Save and Load")
-        assert "Kaydet" in result
-        assert "Yükle" in result
-
     def test_from_file(self):
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".json", delete=False, encoding="utf-8"

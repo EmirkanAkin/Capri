@@ -2,6 +2,7 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http://127.0.0.1:*; font-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Capri OCR Seçim</title>
   <link rel="stylesheet" href="ocr.css">
 </head>
@@ -16,63 +17,7 @@
     <kbd>Esc</kbd><span style="color:var(--muted)">iptal</span>
   </div>
   <script src="i18n.js"></script>
-  <script>
-    "use strict";
-    const $ = (s) => document.querySelector(s);
-    const api = () => window.pywebview && window.pywebview.api;
-    let start = null, cur = null, active = false;
-
-    function draw() {
-      const r = $("#rect"), sz = $("#size");
-      if (!start || !cur) { r.style.display = sz.style.display = "none"; $("#dim").style.display = "block"; return; }
-      const x = Math.min(start.x, cur.x), y = Math.min(start.y, cur.y);
-      const w = Math.abs(cur.x - start.x), h = Math.abs(cur.y - start.y);
-      Object.assign(r.style, { display: "block", left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
-      $("#dim").style.display = "none";
-      const scale = ($("#shot").naturalWidth || innerWidth) / innerWidth;
-      sz.textContent = `${Math.round(w * scale)} × ${Math.round(h * scale)}`;
-      Object.assign(sz.style, { display: "block", left: `${x}px`, top: `${Math.max(4, y - 28)}px` });
-    }
-
-    window.OCRSEL = {
-      open(src, mode) {
-        start = cur = null;
-        active = true;
-        $("#shot").src = src;
-        $("#hintText").textContent = mode === "pin"
-          ? "Sabitlenecek alanı seç — bu alan canlı olarak çevrilecek"
-          : "Çevrilecek alanı sürükleyerek seç";
-        draw();
-        window.focus();
-      },
-      reset() { active = false; start = cur = null; $("#shot").removeAttribute("src"); draw(); },
-    };
-
-    function cancel() { if (!active) return; OCRSEL.reset(); api() && api().ocr_cancel(); }
-
-    addEventListener("mousedown", (e) => {
-      if (e.button === 2) { cancel(); return; }
-      if (e.button !== 0 || !active) return;
-      start = cur = { x: e.clientX, y: e.clientY };
-      draw();
-    });
-    addEventListener("mousemove", (e) => { if (start) { cur = { x: e.clientX, y: e.clientY }; draw(); } });
-    addEventListener("mouseup", (e) => {
-      if (!start || e.button !== 0) return;
-      const x0 = Math.min(start.x, cur.x), y0 = Math.min(start.y, cur.y);
-      const x1 = Math.max(start.x, cur.x), y1 = Math.max(start.y, cur.y);
-      start = null;
-      if (x1 - x0 < 8 || y1 - y0 < 8) { cur = null; draw(); return; }
-      active = false;
-      api().ocr_selected(x0 / innerWidth, y0 / innerHeight, x1 / innerWidth, y1 / innerHeight);
-      setTimeout(() => { cur = null; draw(); }, 50);
-    });
-    addEventListener("contextmenu", (e) => e.preventDefault());
-    addEventListener("keydown", (e) => { if (e.key === "Escape") cancel(); });
-    // Arayüz dili: ana pencereyle aynı sözlük (dil değişince Python tarafı yeniden gönderir)
-    const loadUiLanguage = () => api() && api().ui_dictionary && api().ui_dictionary()
-      .then((r) => r && window.I18N && I18N.set(r.language, r.dict)).catch(() => {});
-    if (api()) loadUiLanguage(); else addEventListener("pywebviewready", loadUiLanguage);
-  </script>
+  <script src="ocr_common.js"></script>
+  <script src="ocr_select.js"></script>
 </body>
 </html>

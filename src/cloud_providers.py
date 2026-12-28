@@ -5,7 +5,7 @@ Capri — Ek bulut çeviri sağlayıcıları
 
 * **Sohbet modeli (OpenAI uyumlu API):** DeepSeek, Mistral, xAI Grok, Groq, OpenRouter, Cerebras, Alibaba Qwen,
   Cohere ve kullanıcının adresini verdiği herhangi bir OpenAI uyumlu sunucu (LM Studio, vLLM, Together, Fireworks…).
-  Hepsi `/chat/completions` ve `/models` uçlarını aynı biçimde sunar; satırlar JSON listesi olarak gider ve gelir,
+  Hepsi `/chat/completions` ve `/models` uçlarını aynı biçimde sunar; satırlar numaralı JSON olarak gider ve gelir (batch_request),
   etiket denetimi OpenAI ile aynıdır.
 * **Makine çevirisi (MT) API'si:** Google Cloud Translation ve Azure AI Translator. Oyun etiketleri
   `<span class="notranslate" translate="no">` içine alınır; iki servis de bu bölümü çevirmez.
@@ -16,15 +16,24 @@ API anahtarları diğer sağlayıcılar gibi Windows Kimlik Bilgisi Yöneticisi'
 from __future__ import annotations
 
 import html
-import json
+import ipaddress
 import re
+import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+import batch_request
+import cloud_models
+import cloud_request
+from user_errors import UserError
+
 # id → tanım. "base": OpenAI uyumlu API kökü (/chat/completions eklenir). "model": önerilen model (boşsa listeden).
+# "options": her isteğe eklenen sağlayıcıya özgü ayarlar.
 CHAT_PROVIDERS: Dict[str, Dict[str, Any]] = {
-    "deepseek": {"title": "DeepSeek", "short": "DS", "base": "https://api.deepseek.com/v1", "model": "deepseek-chat",
+    "deepseek": {"title": "DeepSeek", "short": "DS", "base": "https://api.deepseek.com",
+                 "model": cloud_models.DEFAULTS["deepseek"], "options": {"thinking": {"type": "disabled"}},   # düşünme çeviriyi yavaşlatır
+                
                  "tag": "Bulut · uygun fiyatlı", "desc": "Ucuz ve güçlü sohbet modeli; uzun oyunlar için ekonomik.",
                  "key_url": "https://platform.deepseek.com/api_keys"},
     "mistral": {"title": "Mistral AI", "short": "M", "base": "https://api.mistral.ai/v1", "model": "mistral-small-latest",
@@ -90,6 +99,21 @@ def base_of(cfg: Any, pid: str) -> str:
     return CHAT_PROVIDERS[pid]["base"]
 
 
+def _own_network(host: str) -> bool:
+    """Bu bilgisayar ya da yerel ağ (ev ağı, VPN) adresi mi?"""
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        return "." not in host or host.endswith((".local", ".lan", ".home", ".internal"))
+
+
+def _guard_key(url: str, key: str) -> None:
+    """Anahtar şifresiz (http) bağlantıyla internete gönderilmez; yerel sunucuda http olağandır."""
+    parts = urllib.parse.urlsplit(url)
+    if key and parts.scheme != "https" and not _own_network(parts.hostname or ""):
+        raise UserError("API anahtarı şifresiz (http) bağlantıyla gönderilmedi. Sunucu adresini https:// ile yaz.")
+
+
 def configured(cfg: Any, pid: str) -> bool:
     if pid == "custom":
         return bool(base_of(cfg, pid))
@@ -101,8 +125,9 @@ def secret_names() -> List[str]:
 
 
 # ── Sohbet modelleri ────────────────────────────────────────────────────────
-def _headers(cfg: Any, pid: str, key: Optional[str] = None) -> Dict[str, str]:
+def _headers(cfg: Any, pid: str, key: Optional[str] = None, base: str = "") -> Dict[str, str]:
     key = key if key is not None else key_of(cfg, pid)
+    _guard_key(base or base_of(cfg, pid), key)
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
@@ -115,9 +140,8 @@ def list_models(cfg: Any, pid: str, key: Optional[str] = None, base: Optional[st
     base = (base or base_of(cfg, pid)).rstrip("/")
     if not base:
         raise RuntimeError("Sunucu adresi girilmemiş.")
-    resp = requests.get(f"{base}/models", headers=_headers(cfg, pid, key), timeout=timeout)
-    if resp.status_code != 200:
-        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:160]}")
+    resp = requests.get(f"{base}/models", headers=_headers(cfg, pid, key, base), timeout=timeout)
+    cloud_request.check(resp, ALL[pid]["title"])
     data = resp.json()
     items = data.get("data", data.get("models", [])) if isinstance(data, dict) else data
     names = []
@@ -148,44 +172,42 @@ def model_of(cfg: Any, pid: str) -> str:
     if cache_key not in _MODEL_CACHE:
         _MODEL_CACHE[cache_key] = pick_model(list_models(cfg, pid))
     if not _MODEL_CACHE[cache_key]:
-        raise RuntimeError(f"{ALL[pid]['title']}: kullanılabilir model bulunamadı; Sağlayıcılar sayfasından model gir.")
+        raise RuntimeError(f"{ALL[pid]['title']}: kullanılabilir model bulunamadı; Çeviri motorları sayfasından model gir.")
     return _MODEL_CACHE[cache_key]
+
+
+def message_text(data: Dict[str, Any], label: str) -> str:
+    """OpenAI biçimindeki yanıtın metni; içerik kuralı yüzünden reddedildiyse CloudError (blocked)."""
+    choice = (data.get("choices") or [{}])[0]
+    message = choice.get("message") or {}
+    content = message.get("content")
+    if isinstance(content, list):                   # bazı sağlayıcılar içerik parçaları döndürür
+        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    if message.get("refusal") or (choice.get("finish_reason") == "content_filter"):
+        raise cloud_request.CloudError(f"{label} bu metni içerik kuralı nedeniyle çevirmedi.", "blocked")
+    return content or ""
 
 
 def chat(cfg: Any, pid: str, system: str, user: str, json_mode: bool = True, max_tokens: int = 8192,
          timeout: int = 180, model: Optional[str] = None) -> str:
-    """Ham yanıt metni. JSON kipini desteklemeyen sağlayıcı/modelde (HTTP 400) kipsiz bir kez daha denenir."""
+    """Ham yanıt metni. Modelin tanımadığı ayar (ör. JSON kipi) çıkarılıp yeniden denenir (cloud_request.post)."""
     base = base_of(cfg, pid)
     if not base:
         raise RuntimeError("Sunucu adresi girilmemiş.")
     if pid != "custom" and not key_of(cfg, pid):
         raise RuntimeError(f"{ALL[pid]['title']} API anahtarı girilmemiş.")
     payload: Dict[str, Any] = {"model": model or model_of(cfg, pid), "temperature": 0.2, "max_tokens": max_tokens,
-                               "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+                               "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                               **CHAT_PROVIDERS[pid].get("options", {})}
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
-    resp = requests.post(f"{base}/chat/completions", headers=_headers(cfg, pid), json=payload, timeout=timeout)
-    if resp.status_code in (400, 422) and json_mode:
-        payload.pop("response_format", None)
-        resp = requests.post(f"{base}/chat/completions", headers=_headers(cfg, pid), json=payload, timeout=timeout)
-    if resp.status_code != 200:
-        raise RuntimeError(f"{ALL[pid]['title']} HTTP {resp.status_code}: {resp.text[:160]}")
-    message = (resp.json().get("choices") or [{}])[0].get("message") or {}
-    content = message.get("content")
-    if isinstance(content, list):                   # bazı sağlayıcılar içerik parçaları döndürür
-        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-    return content or ""
+    resp = cloud_request.post(f"{base}/chat/completions", _headers(cfg, pid), payload, timeout)
+    cloud_request.check(resp, ALL[pid]["title"])
+    return message_text(resp.json(), ALL[pid]["title"])
 
 
 def llm_batch(cfg: Any, pid: str, items: List[str], system: str) -> Optional[List[str]]:
-    from providers import _parse_json_list
-    user = "Çevrilecek liste:\n" + json.dumps(items, ensure_ascii=False)
-    raw = chat(cfg, pid, system + '\nYanıtı {"translations": [...]} biçiminde bir JSON nesnesi olarak ver.', user,
-               timeout=120)
-    parsed = _parse_json_list(raw)
-    if parsed is None or len(parsed) != len(items):
-        return None
-    return ["" if x is None else str(x) for x in parsed]
+    return batch_request.answers(chat(cfg, pid, system, batch_request.ask(items), timeout=120), len(items))
 
 
 # ── Makine çevirisi (Google / Azure) ────────────────────────────────────────
@@ -221,9 +243,8 @@ def mt_batch(cfg: Any, pid: str, items: List[str], target_lang: str, source_lang
         body: Dict[str, Any] = {"q": texts, "target": _GOOGLE_LANGS.get(target_lang, target_lang), "format": "html"}
         if source:
             body["source"] = _GOOGLE_LANGS.get(source, source.split("-")[0])
-        resp = requests.post(GOOGLE_URL, params={"key": key}, json=body, timeout=60)
-        if resp.status_code != 200:
-            raise RuntimeError(f"Google Çeviri HTTP {resp.status_code}: {resp.text[:160]}")
+        resp = requests.post(GOOGLE_URL, headers={"x-goog-api-key": key}, json=body, timeout=60)
+        cloud_request.check(resp, "Google Çeviri")
         return [_unprotect(t["translatedText"]) for t in resp.json()["data"]["translations"]]
     params = {"api-version": "3.0", "to": _AZURE_LANGS.get(target_lang, target_lang), "textType": "html"}
     if source:
@@ -233,8 +254,7 @@ def mt_batch(cfg: Any, pid: str, items: List[str], target_lang: str, source_lang
     if region:
         headers["Ocp-Apim-Subscription-Region"] = region
     resp = requests.post(AZURE_URL, params=params, headers=headers, json=[{"Text": t} for t in texts], timeout=60)
-    if resp.status_code != 200:
-        raise RuntimeError(f"Microsoft Translator HTTP {resp.status_code}: {resp.text[:160]}")
+    cloud_request.check(resp, "Microsoft Translator")
     return [_unprotect(item["translations"][0]["text"]) for item in resp.json()]
 
 
@@ -267,18 +287,18 @@ def test(cfg: Any, pid: str, value: str = "") -> Tuple[bool, str, List[str]]:
     try:
         models = list_models(cfg, pid)
     except Exception as exc:
-        return False, f"{title}: {exc}", []
+        return False, str(exc) if title in str(exc) else f"{title}: {exc}", []
     if not (extra(cfg, pid).get("model") or CHAT_PROVIDERS[pid]["model"]):
         _MODEL_CACHE[(pid, base_of(cfg, pid))] = pick_model(models)       # listeyi ikinci kez istemeye gerek yok
     try:
         model = model_of(cfg, pid)
         out = llm_batch(cfg, pid, ["Welcome back, traveler!"], "Translate each item of the JSON list into Turkish.")
     except Exception as exc:
-        return False, f"{title}: {exc}", models
+        return False, str(exc) if title in str(exc) else f"{title}: {exc}", models
     if not out:
         return False, f"{title}: model yanıt verdi ama çeviri listesi okunamadı ({model}).", models
     return True, f"{title} çalışıyor ({model}): {out[0]}", models
 
 
 __all__ = ["CHAT_PROVIDERS", "MT_PROVIDERS", "ALL", "chat", "llm_batch", "mt_batch", "list_models", "pick_model",
-           "model_of", "key_of", "base_of", "configured", "secret_names", "translate_one", "test"]
+           "model_of", "message_text", "key_of", "base_of", "configured", "secret_names", "translate_one", "test"]

@@ -2,9 +2,16 @@
 Yol haritası özellikleri: sürükle-bırak, çoklu monitör OCR, çok dilli yerel model,
 kimlik bilgisi deposu, bağlamlı çeviri ve diğerleri.
 """
+import hashlib
 import json
 
+import pytest
+
+import renpy_quality
+import gemini_translate
 import app_modern
+import characters
+import engine_common
 from test_app import make_bridge, make_rpgmaker_game, run_sync
 
 
@@ -36,6 +43,8 @@ def test_dropped_paths_come_from_the_file_channel_without_dom_listeners(tmp_path
 
 # ── OCR çoklu monitör ────────────────────────────────────────────────────────
 class _Win:
+    native = None
+
     def __init__(self):
         self.calls = []
 
@@ -88,11 +97,11 @@ def test_compact_model_status(tmp_path, monkeypatch):
     import providers
     m = tmp_path / "model_nllb"
     m.mkdir()
-    for name, size in providers.NLLB_MODEL_FILES.items():
+    for name, size in engine_common.NLLB_MODEL_FILES.items():
         if name != "pytorch_model.bin":
             (m / name).write_bytes(b"x" * size)
     with open(m / "model.safetensors", "wb") as f:
-        f.truncate(providers.NLLB_MODEL_FILES["pytorch_model.bin"] // 2)
+        f.truncate(engine_common.NLLB_MODEL_FILES["pytorch_model.bin"] // 2)
     monkeypatch.setattr(providers, "resolve_model_dir", lambda name: m)
     st = providers.get_offline_model_status("nllb")
     assert st["is_ready"] and st["compact"] and not st["missing_files"]
@@ -145,7 +154,10 @@ def test_project_glossary_and_context_instruction(tmp_path, monkeypatch):
     loaded = bridge.project_glossary_load()
     assert loaded["address"] == "siz" and ["Healing Potion", "Şifa İksiri"] in loaded["rows"]
     instr = bridge._extra_instruction()
-    assert "'siz'" in instr and "Healing Potion → Şifa İksiri" in instr and "Ortaçağ fantastik." in instr
+    assert "'siz'" in instr and "Ortaçağ fantastik." in instr
+    assert "Healing Potion" not in instr, "terimler her pakete değil, geçtikleri pakete yazılır"
+    brief = bridge._brief()
+    assert "Healing Potion → Şifa İksiri" in brief.note(["Buy a Healing Potion."]) and brief.note(["Good morning."]) == ""
     assert bridge._glossary("glossary_rpgm.json").lookup("Healing Potion") == "Şifa İksiri"
     merged = json.loads(bridge._glossary_path().read_text(encoding="utf-8"))
     assert merged["Healing Potion"] == "Şifa İksiri" and "Save" in merged
@@ -164,7 +176,7 @@ def test_renpy_character_scan_reads_loose_and_rpa(tmp_path):
         f.write(f"RPA-3.0 {offset:016x} {0:08x}\n".encode().ljust(51, b" "))
         f.write(payload)
         f.write(index)
-    assert app_modern.scan_renpy_characters(game) == ["Eileen", "Mom", "Lucy"]
+    assert characters.scan_renpy_characters(game) == ["Eileen", "Mom", "Lucy"]
 
 
 def test_renpy_templates_keep_dialogue_order(tmp_path, monkeypatch):
@@ -179,8 +191,8 @@ def test_renpy_templates_keep_dialogue_order(tmp_path, monkeypatch):
         cache.update({m: "TR " + m for m in missing})
         return len(missing)
 
-    monkeypatch.setattr(engine_renpy, "translate_with_gemini", fake_gemini)
-    monkeypatch.setattr(engine_renpy, "load_gemini_api_key", lambda: "k")
+    monkeypatch.setattr(gemini_translate, "translate_with_gemini", fake_gemini)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_key", lambda: "k")
     engine_renpy.translate_templates(tl, tmp_path, tmp_path / "c.json", None, log=lambda s: None,
                                      model_kind="gemini", extra_instruction="Hitap: sen")
     assert seen["order"] == ["Zebra line.", "Apple line."] and seen["extra"] == "Hitap: sen"
@@ -198,7 +210,6 @@ def _quality_tl(tmp_path):
 
 
 def test_quality_editor_applies_only_valid_edits(tmp_path):
-    import engine_renpy
     tl = _quality_tl(tmp_path)
     cache_path = tmp_path / "cache.json"
     cache_path.write_text(json.dumps({"I really missed you, my friend.": "I really missed you, my friend."}), encoding="utf-8")
@@ -215,15 +226,34 @@ def test_quality_editor_applies_only_valid_edits(tmp_path):
                 out.append({"id": item["id"], "tr": "Neredeydin?"})  # {i} etiketi düşmüş → reddedilmeli
         return json.dumps(out, ensure_ascii=False)
 
-    res = engine_renpy.quality_edit_with_llm(tl, cache_path, complete, log=lambda s: None)
+    res = renpy_quality.quality_edit_with_llm(tl, cache_path, complete, log=lambda s: None)
     text = (tl / "s.rpy").read_text(encoding="utf-8")
     assert res["edited"] == 1 and res["rejected"] == 1 and calls == [2]
     assert 'e "Seni gerçekten çok özledim dostum."' in text
     assert 'e "{i}Where were you?{/i}"' in text and 'e "Günaydın."' in text
     assert json.loads(cache_path.read_text(encoding="utf-8"))["I really missed you, my friend."].startswith("Seni")
     calls.clear()
-    engine_renpy.quality_edit_with_llm(tl, cache_path, complete, log=lambda s: None)
+    renpy_quality.quality_edit_with_llm(tl, cache_path, complete, log=lambda s: None)
     assert calls == [], "önbellekteki sonuçlar için modele tekrar gidilmemeli"
+
+
+def test_one_blocked_line_does_not_sink_the_whole_quality_batch(tmp_path):
+    tl = tmp_path / "tl" / "turkish"
+    tl.mkdir(parents=True)
+    (tl / "s.rpy").write_text("".join(f'translate Turkish q{i}:\n\n    # e "Where were you, friend {i}?"\n    e "Where were you, friend {i}?"\n\n'
+                                      for i in range(12)), encoding="utf-8")
+    sizes, logs = [], []
+
+    def complete(system, user):
+        items = json.loads(user)
+        sizes.append(len(items))
+        if any("friend 7?" in i["en"] for i in items):
+            raise RuntimeError("PROHIBITED_CONTENT")
+        return json.dumps([{"id": i["id"], "tr": i["en"].replace("Where were you, friend", "Neredeydin dostum")} for i in items])
+
+    res = renpy_quality.quality_edit_with_llm(tl, tmp_path / "cache.json", complete, log=logs.append, batch_size=12)
+    assert sizes == [12, 3, 3, 3, 3] and res["edited"] == res["applied"] == 9
+    assert (tl / "s.rpy").read_text(encoding="utf-8").count('    e "Neredeydin dostum') == 9 and "3 satıra yanıt gelmedi" in logs[-1]
 
 
 def test_quality_provider_selection(tmp_path, monkeypatch):
@@ -239,34 +269,21 @@ def test_quality_provider_selection(tmp_path, monkeypatch):
 
 
 # ── BepInEx otomatik kurulum ─────────────────────────────────────────────────
-def test_bepinex_asset_selection(monkeypatch):
+def test_bepinex_asset_selection():
     import bepinex_installer as bi
-    releases = {
-        "BepInEx/BepInEx": [
-            {"tag_name": "v6.0.0-pre.2", "prerelease": True, "assets": [
-                {"name": "BepInEx-Unity.IL2CPP-win-x64-6.0.0-pre.2.zip", "browser_download_url": "u6"}]},
-            {"tag_name": "v5.4.23.6", "prerelease": False, "assets": [
-                {"name": "BepInEx_win_x86_5.4.23.6.zip", "browser_download_url": "u5x86"},
-                {"name": "BepInEx_win_x64_5.4.23.6.zip", "browser_download_url": "u5"}]},
-        ],
-        "bbepis/XUnity.AutoTranslator": [
-            {"tag_name": "v5.6.3.1", "prerelease": False, "assets": [
-                {"name": "XUnity.AutoTranslator-BepInEx-5.6.3.1.zip", "browser_download_url": "x5"},
-                {"name": "XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.3.1.zip", "browser_download_url": "xi"}]},
-        ],
-    }
-    monkeypatch.setattr(bi, "_releases", lambda repo: releases[repo])
-    mono = bi.choose_assets("Mono", "x64")
-    assert mono["bepinex"][1] == "u5" and mono["xunity"][1] == "x5"
-    il2 = bi.choose_assets("IL2CPP", "x64")
-    assert il2["bepinex"][1] == "u6" and il2["xunity"][1] == "xi"
-    assert bi.choose_assets("Mono", "x86")["bepinex"][1] == "u5x86"
+    mono, il2 = bi.choose_assets("Mono", "x64"), bi.choose_assets("IL2CPP", "x64")
+    assert "win_x64_5." in mono["bepinex"].filename and "IL2CPP" not in mono["xunity"].filename
+    assert "IL2CPP-win-x64-6." in il2["bepinex"].filename and "IL2CPP" in il2["xunity"].filename
+    assert "win_x86_5." in bi.choose_assets("Mono", "x86")["bepinex"].filename
+    with pytest.raises(RuntimeError):
+        bi.choose_assets("Mono", "arm64")
 
 
 def test_bepinex_install_uninstall_roundtrip(tmp_path, monkeypatch):
     import io
     import zipfile
     import bepinex_installer as bi
+    from pinned_tools import Tool
     root = tmp_path / "Game"
     (root / "Game_Data" / "Managed").mkdir(parents=True)
     (root / "winhttp.dll").write_bytes(b"orijinal")
@@ -283,8 +300,8 @@ def test_bepinex_install_uninstall_roundtrip(tmp_path, monkeypatch):
     zips = {"bepinex": make_zip({"winhttp.dll": b"yeni", "doorstop_config.ini": b"x", "BepInEx/core/BepInEx.dll": b"c",
                                  "../kacis.txt": b"zip-slip"}),
             "xunity": make_zip({"BepInEx/plugins/XUnity.AutoTranslator/XUnity.AutoTranslator.Plugin.Core.dll": b"p"})}
-    monkeypatch.setattr(bi, "choose_assets", lambda runtime, arch: {k: (k, k, "v1") for k in zips})
-    monkeypatch.setattr(bi, "_download", lambda name, url, log: zips[name])
+    monkeypatch.setattr(bi, "choose_assets", lambda runtime, arch: {k: Tool(k, "v1", k, 0, "") for k in zips})
+    monkeypatch.setattr(bi.pinned_tools, "fetch", lambda tool, folder, log: zips[tool.label])
     manifest = bi.install(root, log=lambda s: None)
     assert bi.is_installed(root) and (root / "winhttp.dll").read_bytes() == b"yeni"
     assert not (tmp_path / "kacis.txt").exists() and manifest["replaced"] == ["winhttp.dll"]
@@ -377,7 +394,8 @@ def test_updater_check_stage_and_script(tmp_path, monkeypatch):
         def do_GET(self):
             if self.path.endswith("/releases/latest"):
                 body = json.dumps({"tag_name": "v9.0.0", "html_url": "http://x/rel", "body": "Notlar",
-                                   "assets": [{"name": pkg.name, "browser_download_url": f"{base}/pkg.zip"}]}).encode()
+                                   "assets": [{"name": pkg.name, "browser_download_url": f"{base}/pkg.zip",
+                                               "digest": "sha256:" + hashlib.sha256(pkg.read_bytes()).hexdigest()}]}).encode()
             else:
                 body = pkg.read_bytes()
             self.send_response(200)
@@ -397,14 +415,11 @@ def test_updater_check_stage_and_script(tmp_path, monkeypatch):
         assert info["available"] and info["latest"] == "9.0.0" and info["asset"].endswith("pkg.zip")
         assert not updater.check("9.0.0", "kullanici/Capri")["available"]
         assert updater.check("1.0", "gecersiz depo")["error"]
-        staged = updater.stage(info["asset"], info["latest"], log=lambda s: None)
+        staged = updater.stage(info["asset"], info["latest"], log=lambda s: None, digest=info["asset_digest"])
         assert (staged / "Capri.exe").exists() and (staged / "web" / "index.html").exists()
         assert not (staged / "data").exists()
         assert not (staged / "config_providers.json").exists() and not (staged / "portable_cache").exists()
         assert not (tmp_path / "staging" / "kacis.txt").exists()
-        script = updater.write_apply_script(staged, app_dir=tmp_path / "app", pid=1234).read_text(encoding="utf-8")
-        assert "robocopy" in script and '"portable_cache"' in script and '"model_nllb"' in script and "1234" in script
-        assert '"data"' in script and "Capri.pyw" in script   # kaynak koddan çalışırken yeniden açma komutu
     finally:
         server.shutdown()
     assert updater.parse_version("v4.10.0") > updater.parse_version("4.9.9")

@@ -6,7 +6,6 @@ font uyumluluk denetimi ve varlık (asset) yamalama modülü.
 """
 from __future__ import annotations
 
-import json
 import re
 import tempfile
 from dataclasses import dataclass, field
@@ -15,26 +14,16 @@ from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 import UnityPy
 
-import cloud_providers
+import engine_texts
+import packed_text
+import text_discovery
 import unity_naninovel
-from engine_common import (
-    interjection_only,
-    localize_interjection,
-    FontChecker,
-    Glossary,
-    LogFn,
-    ProgressFn,
-    ProgressTracker,
-    TranslationCache,
-)
+from engine_common import FontChecker, LogFn
 
 # Unity metinlerindeki etiketler ve değişkenler (korunacak desenler)
 PROTECTED_UNITY = re.compile(
     r"("
-    r"<color=[^>]+>.*?</color>"
-    r"|<size=[^>]+>.*?</size>"
-    r"|</?[biu]>"
-    r"|<[^>]+>"
+    r"<[^>]+>"                     # <b>, <color=#fff>, </size>: yalnızca etiketin kendisi (aradaki metin çevrilir)
     r"|\[[A-Za-z0-9_]+\]"          # [NAME], [SURNAME], [S], [/S], [mc] vb.
     r"|\[/[A-Za-z0-9_]+\]"
     r"|\{[0-9]+(?:[,:][^{}]*)?\}"  # {0}, {1}, {0:0.0}, {1,5} string format
@@ -44,55 +33,6 @@ PROTECTED_UNITY = re.compile(
     r")",
     re.IGNORECASE,
 )
-
-UNITY_BUILTIN_GLOSSARY = {
-    "New Game": "Yeni Oyun",
-    "Load Game": "Oyunu Yükle",
-    "Save Game": "Oyunu Kaydet",
-    "Options": "Seçenekler",
-    "Settings": "Ayarlar",
-    "Credits": "Emeği Geçenler",
-    "Quit": "Çıkış",
-    "Exit": "Çıkış",
-    "Exit to Main Menu": "Ana Menüye Çık",
-    "Exit to Desktop": "Masaüstüne Çık",
-    "Resume": "Devam Et",
-    "Pause": "Duraklat",
-    "Audio": "Ses",
-    "Video": "Görüntü",
-    "Graphics": "Grafikler",
-    "Controls": "Kontroller",
-    "Language": "Dil",
-    "English": "İngilizce",
-    "Turkish": "Türkçe",
-    "Music": "Müzik",
-    "Sound": "Ses Efektleri",
-    "SFX": "Ses Efektleri",
-    "Voice": "Seslendirme",
-    "Master Volume": "Genel Ses",
-    "Fullscreen": "Tam Ekran",
-    "Windowed": "Pencereli",
-    "Resolution": "Çözünürlük",
-    "Confirm": "Onayla",
-    "Cancel": "İptal",
-    "Back": "Geri",
-    "Next": "İleri",
-    "Close": "Kapat",
-    "Apply": "Uygula",
-    "Delete": "Sil",
-    "Empty": "Boş",
-    "Yes": "Evet",
-    "No": "Hayır",
-    "OK": "Tamam",
-    "Auto": "Otomatik",
-    "Skip": "Atla",
-    "Log": "Kayıt",
-    "Inventory": "Envanter",
-    "Map": "Harita",
-    "Shop": "Mağaza",
-    "Warning": "Uyarı",
-    "Error": "Hata",
-}
 
 
 @dataclass
@@ -275,6 +215,67 @@ def scan_unity_assets(info: "UnityGameInfo", log: LogFn = print, env: Any = None
     info.missing_font_chars = sorted(missing_chars)
 
 
+def loose_files(info: UnityGameInfo) -> List[Path]:
+    """StreamingAssets'teki JSON / CSV / XML dosyaları: Addressables klasörü (aa) ile Unity Localization tabloları ayrı
+    okunur; dile göre ayrılmış dosyalardan yalnızca kaynak dilinkiler alınır."""
+    import loose_text
+    base = Path(info.streaming_assets_dir)
+    names = [path.relative_to(base).as_posix() for path in sorted(base.rglob("*"))
+             if path.suffix.lower() in loose_text.SUFFIXES and path.is_file()]
+    names = [n for n in names if n.split("/")[0] != "aa" and "LocalizationTables" not in n.split("/")[:-1]]
+    return [base / name for name in loose_text.source_files(names)]
+
+
+def extract_loose_files(info: UnityGameInfo, log: LogFn = print) -> Dict[Path, List[UnityTextItem]]:
+    """{okunan dosya: metinleri}. Biçimi tanınmayan dosya sonuçta yer almaz (CSV ise sekmeli tablo olarak denenir)."""
+    import loose_text
+    import untranslated
+    out: Dict[Path, List[UnityTextItem]] = {}
+    for path in loose_files(info):
+        relative = path.relative_to(info.root)
+        try:
+            found = loose_text.read(relative.as_posix(), path.read_bytes())
+        except OSError as error:
+            log(f"StreamingAssets dosyası okunamadı: {path.name}: {error}")
+            continue
+        if found is None:
+            if path.suffix.lower() != ".csv":
+                log(f"StreamingAssets dosyasının biçimi okunamadı: {path.name}")
+                untranslated.note(untranslated.FORMAT, relative.as_posix())
+            continue
+        out[path] = [UnityTextItem(str(relative), path.name, index, cell.key, cell.text, "loose")
+                     for index, cell in enumerate(found.cells)]
+    total = sum(len(items) for items in out.values())
+    if total:
+        log(f"StreamingAssets: {total} metin ({sum(1 for items in out.values() if items)} JSON / CSV / XML dosyası)")
+    return out
+
+
+def write_loose_files(info: UnityGameInfo, translations: Dict[str, str], items: List[UnityTextItem],
+                      log: LogFn = print) -> int:
+    """Çevirileri dosyalardaki yerlerine koyar; dosyanın geri kalanı bayt bayt aynı kalır."""
+    import loose_text
+    import translation_plan
+    written = 0
+    for relative in sorted({item.source_file for item in items if item.format_type == "loose"}):
+        path = Path(info.root) / relative
+        try:
+            found = loose_text.read(Path(relative).as_posix(), path.read_bytes())
+            data, changed = found.write(translations) if found else (b"", 0)
+            if changed:
+                _replace_file(path, data)
+        except ValueError as error:        # yapı bozulacak ya da harfler dosyanın kodlamasına sığmıyor: dokunulmaz
+            log(f"Yazılmadı: {path.name} ({error})")
+            continue
+        except OSError as error:
+            translation_plan.not_written(path, error, log)
+            continue
+        if changed:
+            written += changed
+            log(f"Güncellendi: {path.name} ({changed} metin)")
+    return written
+
+
 def extract_texts_unity(info: UnityGameInfo, log: LogFn = print) -> List[UnityTextItem]:
     """
     Unity oyununun kaynaklarından çevrilebilir metinleri çıkarır.
@@ -346,12 +347,14 @@ def extract_texts_unity(info: UnityGameInfo, log: LogFn = print) -> List[UnityTe
         except Exception as e:
             log(f"resources.assets metin çıkarma hatası: {e}")
 
-    # 2. StreamingAssets klasörünü tara (varsa)
+    # 2. StreamingAssets klasörünü tara (varsa): JSON / CSV / XML dosyaları ve sekmeyle ayrılmış tablolar
     if info.streaming_assets_dir and info.streaming_assets_dir.is_dir():
         log("StreamingAssets klasörü taranıyor...")
-        for ext in ("*.tsv", "*.csv", "*.txt", "*.json"):
+        read = extract_loose_files(info, log)
+        items.extend(item for found in read.values() for item in found)
+        for ext in ("*.tsv", "*.csv", "*.txt"):
             for text_file in info.streaming_assets_dir.rglob(ext):
-                if text_file.parent.name == "LocalizationTables":   # Unity Localization: aşağıda ayrıca okunur
+                if text_file in read:
                     continue
                 try:
                     content = text_file.read_text(encoding="utf-8", errors="ignore")
@@ -359,7 +362,7 @@ def extract_texts_unity(info: UnityGameInfo, log: LogFn = print) -> List[UnityTe
                     for idx, line in enumerate(lines):
                         if "\t" in line:
                             parts = line.split("\t")
-                            if len(parts) >= 2 and re.search(r"[A-Za-z]", parts[1]):
+                            if len(parts) >= 2 and text_discovery.has_letters(parts[1]):
                                 items.append(
                                     UnityTextItem(
                                         source_file=str(text_file.relative_to(info.root)),
@@ -963,7 +966,14 @@ def respace(text: str) -> str:
 
 
 def translate_texts_unity(unique_sources: List[str], *args: Any, **kwargs: Any) -> Dict[str, str]:
-    """Aralıklı başlıklar sıkıştırılarak çevrilir, sonuç aynı aralıkla geri yazılır; geri kalan her şey aynen."""
+    """Aralıklı başlıklar sıkıştırılarak çevrilir, sonuç aynı aralıkla geri yazılır; metnin içinde saklanan JSON modele
+    paketiyle gitmez (packed_text); geri kalan her şey aynen."""
+    cache_path = args[0] if args else kwargs.get("cache_path")
+    return packed_text.translate(unique_sources, lambda lines: _translate_spaced(lines, *args, **kwargs), cache_path,
+                                 kwargs.get("source_lang") or "en")
+
+
+def _translate_spaced(unique_sources: List[str], *args: Any, **kwargs: Any) -> Dict[str, str]:
     spaced = {s: collapse_spaced(s) for s in unique_sources}
     spaced = {s: c for s, c in spaced.items() if c}
     sources = [s for s in unique_sources if s not in spaced] + sorted(set(spaced.values()) - set(unique_sources))
@@ -974,110 +984,9 @@ def translate_texts_unity(unique_sources: List[str], *args: Any, **kwargs: Any) 
     return cache
 
 
-def _translate_texts_unity(
-    unique_sources: List[str],
-    cache_path: Path,
-    target_lang: str = "tr",
-    source_lang: str = "en",
-    glossary: Optional[Glossary] = None,
-    log: LogFn = print,
-    progress: ProgressFn | None = None,
-    tracker: Optional[ProgressTracker] = None,
-    model_kind: str = "gemini",
-    model_dir: Optional[Path] = None,
-    ollama_model: str = "translategemma:4b",
-    ollama_host: str = "http://127.0.0.1:11434",
-    failed_out: Optional[set] = None,
-    extra_instruction: str = "",
-) -> Dict[str, str]:
-    """
-    Unity metinlerini seçilen model (Gemini Flash, Ollama, NLLB) ile çevirir.
-    Önbellek ve sözlük desteği tam entegredir.
-    """
-    # 1. Önbelleği yükle
-    cache = {}
-    if cache_path.exists():
-        try:
-            cache = json.loads(cache_path.read_text(encoding="utf-8"))
-        except Exception:
-            cache = {}
-
-    # Sözlük ve gömülü Unity terimleri ile güncelle
-    cache.update(UNITY_BUILTIN_GLOSSARY)
-    if glossary and hasattr(glossary, "entries"):
-        cache.update(glossary.entries)
-
-    # Metin filtreleme: harf içermeyenler veya tek harflileri olduğu gibi bırak
-    for s in unique_sources:
-        if not re.search(r"[A-Za-z]", s):
-            cache[s] = s
-        elif interjection_only(s):      # ünlemler modele gitmez: Türkçede sabit tablo (Hmm → Hımm), yoksa aynen
-            cache[s] = localize_interjection(s, target_lang)
-
-    missing = [s for s in unique_sources if s not in cache]
-    log(f"Toplam benzersiz: {len(unique_sources)} | Önbellekte: {len(unique_sources) - len(missing)} | Çevrilecek: {len(missing)}")
-    import translation_plan
-    missing = translation_plan.prepare(missing, unique_sources, cache, cache_path, log)
-
-    if not missing:
-        log("Tüm metinler önbellekte mevcut, yeni çeviri gerekmiyor.")
-        return cache
-
-    selected_model = model_kind.casefold()
-
-    # 2. Gemini ile çeviri
-    if selected_model == "gemini":
-        from engine_renpy import translate_with_gemini, load_gemini_api_key
-        api_key = load_gemini_api_key()
-        if not api_key:
-            raise RuntimeError("Gemini API Anahtarı bulunamadı! Lütfen gemini_api_key.txt dosyasına geçerli bir anahtar kaydedin.")
-
-        translate_with_gemini(
-            missing=missing,
-            cache=cache,
-            cache_path=cache_path,
-            api_key=api_key,
-            log=log,
-            progress=progress,
-            target_lang=target_lang,
-            source_lang=source_lang,
-            game_engine="Unity Game",
-            failed_out=failed_out,
-            extra_instruction=extra_instruction,
-        )
-
-    elif selected_model in cloud_providers.TRANSLATE_IDS:
-        from providers import translate_with_cloud
-        translate_with_cloud(
-            selected_model, missing, cache, cache_path, log=log, progress=progress,
-            target_lang=target_lang, source_lang=source_lang,
-            game_engine="Unity Game", failed_out=failed_out, extra_instruction=extra_instruction,
-        )
-
-    # 3. Ollama veya offline modeller
-    elif selected_model in ("ollama", "local"):     # local: Capri'nin dahili llama.cpp modeli
-        from engine_common import make_llm_engine
-        engine = make_llm_engine(selected_model, ollama_model, ollama_host, TranslationCache(cache_path, cache),
-                                 PROTECTED_UNITY, log, target_lang, source_lang, glossary=glossary)
-        cache.update(engine.translate_batch(missing, progress=progress, tracker=tracker))
-
-    else:
-        # Offline model (NLLB / OPUS)
-        from engine_common import TranslationEngine
-        trans_cache = TranslationCache(cache_path, cache)
-        engine = TranslationEngine(
-            model_dir=model_dir or __import__("paths").APP_DIR / "model",
-            model_kind=selected_model,
-            cache=trans_cache,
-            glossary=glossary,
-            protected_pattern=PROTECTED_UNITY,
-            log=log,
-            source_lang=source_lang,
-            target_lang=target_lang,
-        )
-        cache.update(engine.translate_batch(missing, progress=progress, tracker=tracker))
-
-    return cache
+def _translate_texts_unity(unique_sources: List[str], *args: Any, **kwargs: Any) -> Dict[str, str]:
+    return engine_texts.translate_texts(unique_sources, *args, pattern=PROTECTED_UNITY, game_engine="Unity Game",
+                                        terms="unity", **kwargs)
 
 
 def write_translations_unity(
@@ -1190,6 +1099,9 @@ def write_translations_unity(
             atomic_write(path, "".join(lines).encode("utf-8"))
             modified_count += changed
             log(f"Güncellendi: {path.name} ({changed} satır)")
+
+    # 2b. StreamingAssets'teki JSON / CSV / XML dosyaları
+    modified_count += write_loose_files(info, translations, extracted_items, log)
 
     # 3. Utage senaryo kitapları ve çok dilli tablolar
     modified_count += write_asset_tables(info, translations, extracted_items, log)

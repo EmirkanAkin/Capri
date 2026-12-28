@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
 import kag_script
+import untranslated
 from archives import AsarContainer, Container, DirContainer, Xp3Container, ZipContainer
 
 LogFn = Callable[[str], None]
@@ -179,6 +180,9 @@ def extract_texts(info: KagGameInfo, log: LogFn = print, files: Optional[List[Sc
         return []
     files = files if files is not None else load_scenario(info, log)
     ids = kag_script.character_ids(f.text for f in files) if info.dialect == "tyrano" else {}
+    for name in info.container.names():       # derlenmiş senaryo (PSB): okuyucusu yok
+        if name.lower().endswith((".scn", ".ks.psb", ".txt.psb")):
+            untranslated.note(untranslated.FORMAT, name)
     units: List[kag_script.KagText] = []
     for f in files:
         units += kag_script.extract(f.text, f.name, info.dialect, ids)

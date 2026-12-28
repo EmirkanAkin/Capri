@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+import weakref
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
 
@@ -127,13 +128,6 @@ class Registry:
     def exact(self) -> bool:
         return self.write() == self.raw
 
-    def header_comment(self) -> str:
-        """Yerelleştirme senaryosunun ilk satırı: "Chinese (T) <zh-TW> to English <en> localization document …"."""
-        for ref in self.refs[:4]:
-            if ref["type"].get("class") == "CommentScriptLine" and ref["data"]:
-                return str(ref["data"].get("commentText", ""))
-        return ""
-
     def text_fields(self) -> List[Tuple[int, List[Any], str]]:
         """(kayıt sırası, alan yolu, metin): diyalog, seçenek ve LocalizableTextParameter alanları; yeni sürümlerde
         senaryonun metin haritası (kayıt sırası -1: başlık alanları)."""
@@ -199,15 +193,18 @@ class Registry:
         return out
 
 
-_PLAIN_CACHE: Dict[Tuple[int, str, str], Any] = {}
+# Üretici (oyunun derlemeleri) → {(derleme, sınıf): düğümler}. Üretici bırakılınca kayıtları da gider: sonraki oyunda
+# aynı bellek adresine düşen başka bir üretici eskisinin yapısını almaz.
+_PLAIN_CACHE: "weakref.WeakKeyDictionary[Any, Dict[Tuple[str, str], Any]]" = weakref.WeakKeyDictionary()
 
 
 def plain_nodes(generator: Any, assembly: str, fullname: str):
     """[Serializable] sınıfın düğümleri: üreticinin her türe eklediği MonoBehaviour başlığı atılır."""
     from UnityPy.helpers.TypeTreeNode import TypeTreeNode
 
-    key = (id(generator), assembly, fullname)
-    if key not in _PLAIN_CACHE:
+    known = _PLAIN_CACHE.setdefault(generator, {})
+    key = (assembly, fullname)
+    if key not in known:
         name = assembly if assembly.endswith(".dll") else f"{assembly}.dll"
         base = generator.get_nodes(name, fullname)
         out, skipping = [], False
@@ -217,8 +214,8 @@ def plain_nodes(generator: Any, assembly: str, fullname: str):
             if skipping and node.m_Level >= 1:
                 continue
             out.append(TypeTreeNode(node.m_Level, node.m_Type, node.m_Name, 0, 0, m_MetaFlag=node.m_MetaFlag))
-        _PLAIN_CACHE[key] = TypeTreeNode.from_list(out) if out else None
-    return _PLAIN_CACHE[key]
+        known[key] = TypeTreeNode.from_list(out) if out else None
+    return known[key]
 
 
 # ─── Arayüz metinleri (managed text) ──────────────────────────────────────────

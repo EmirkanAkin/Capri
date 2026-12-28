@@ -22,9 +22,13 @@ import json
 import re
 import tempfile
 from collections import defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
+
+import untranslated
+from languages import SUPPORTED_LANGUAGES
 
 LogFn = Callable[[str], None]
 FORMAT = "typed"
@@ -41,10 +45,6 @@ _LANG_ALIASES = {
     "pl": ("polish", "pl", "pol"), "tr": ("turkish", "tr", "tur"),
 }
 _LANG_LOOKUP = {alias: code for code, aliases in _LANG_ALIASES.items() for alias in aliases}
-
-# Hedef dilin kendi adı: oyunun dil menüsündeki "English" yazısı bununla değiştirilir
-LANGUAGE_NAMES = {"tr": "Türkçe", "de": "Deutsch", "fr": "Français", "es": "Español", "it": "Italiano",
-                  "pt": "Português", "ru": "Русский", "pl": "Polski", "en": "English"}
 
 _CJK = re.compile(r"[぀-ヿ㐀-鿿가-힯豈-﫿]")
 _LETTER = re.compile(r"[^\W\d_]")
@@ -118,10 +118,9 @@ def generator_available() -> bool:
 def install_reader(progress=None, cancel=None, log: LogFn = print, opener=None) -> Path:
     """Okuyucuyu indirir, doğrular ve yalnızca kendi paket klasörünü (ve lisansını) çıkarır."""
     import shutil
-    import urllib.request
     import zipfile
 
-    from local_llm import _download
+    import download
 
     folder = reader_dir()
     staging = folder.with_name(folder.name + ".tmp")
@@ -129,8 +128,8 @@ def install_reader(progress=None, cancel=None, log: LogFn = print, opener=None) 
     staging.mkdir(parents=True)
     try:
         wheel = staging / READER_WHEEL["name"]
-        _download(READER_WHEEL["url"], wheel, READER_WHEEL["size"], READER_WHEEL["sha256"], progress, cancel,
-                  opener or urllib.request.urlopen)
+        download.fetch(READER_WHEEL["url"], wheel, READER_WHEEL["sha256"], READER_WHEEL["size"], progress=progress,
+                       cancel=cancel, opener=opener)
         with zipfile.ZipFile(wheel) as archive:
             for member in archive.namelist():
                 parts = Path(member).parts
@@ -196,8 +195,10 @@ def wants_reader(info: Any, other_texts: int = 0) -> bool:
     return (data_dir / "Managed").is_dir() or (Path(info.root) / "GameAssembly.dll").is_file()
 
 
-def attach_generator(env: Any, info: Any, log: LogFn = print) -> bool:
-    """Oyunun DLL'lerinden tip bilgisi üreticisini ortama bağlar; olmazsa False (o zaman hiçbir şeye dokunulmaz)."""
+def attach_generator(env: Any, info: Any, log: LogFn = print, shared: Optional[Dict[str, Any]] = None) -> bool:
+    """Oyunun DLL'lerinden tip bilgisi üreticisini ortama bağlar; olmazsa False (o zaman hiçbir şeye dokunulmaz).
+    shared: aynı işte açılan paketlerin ortak üreticileri {Unity sürümü: üretici}. Oyunun yüzlerce DLL'i her pakette
+    yeniden yüklenmez."""
     if getattr(env, "typetree_generator", None) is not None:
         return True
     if not generator_available():
@@ -205,6 +206,9 @@ def attach_generator(env: Any, info: Any, log: LogFn = print) -> bool:
         return False
     try:
         version = next(iter(env.objects)).assets_file.unity_version
+        if shared is not None and version in shared:
+            env.typetree_generator = shared[version]
+            return True
         generator = _generator_class()(version)
         root, data_dir = Path(info.root), Path(info.data_dir)
         game_assembly = root / "GameAssembly.dll"
@@ -220,10 +224,25 @@ def attach_generator(env: Any, info: Any, log: LogFn = print) -> bool:
         else:
             return False
         env.typetree_generator = generator
+        if shared is not None:
+            shared[version] = generator
         return True
     except Exception as error:
         log(f"Tip bilgisi üretilemedi: {error}")
         return False
+
+
+@contextmanager
+def _old_objects_frozen() -> Iterator[None]:
+    """Paketin nesneleri birbirini gösterdiği için ancak gc.collect ile silinir; o da her pakette uygulamanın bütün
+    nesnelerini tarar. İş boyunca eski nesneler dondurulur, temizlik yalnızca yeni açılanlara bakar. İş sürerken yeniden
+    dondurulmaz: hâlâ bir değişkenin gösterdiği paket bellekte kalırdı."""
+    gc.collect()
+    gc.freeze()
+    try:
+        yield
+    finally:
+        gc.unfreeze()
 
 
 def script_class(obj: Any) -> str:
@@ -674,7 +693,7 @@ def addressable_bundles(info: Any) -> List[Path]:
 
 
 def rewritable(info: Any, container: str) -> bool:
-    """Kapsayıcı yerinde yazılabilir mi. Addressables paketi ancak katalog JSON ise (CRC denetimi kapatılabilir) ve
+    """Kapsayıcı yerinde yazılabilir mi. Addressables paketi ancak katalogdaki CRC denetimi kapatılabiliyorsa ve
     paket çok büyük değilse; yoksa metinleri oyunda çalışma anında (XUnity) gösterilir."""
     if not is_addressable(container):
         return True
@@ -685,7 +704,7 @@ def rewritable(info: Any, container: str) -> bool:
     if not path.is_file() or path.stat().st_size > MAX_REWRITE or catalog is None:
         return False
     try:
-        _text, found = unity_localization.zero_crcs(catalog.read_text(encoding="utf-8"), [path.stem.lower()])
+        _data, found = unity_localization.disable_crcs(catalog.read_bytes(), [path.stem.lower()])
     except (OSError, ValueError):
         return False
     return bool(found)
@@ -766,6 +785,11 @@ def _item_key(kind: str, file_name: str, path_id: int) -> str:
 def scan(info: Any, log: LogFn = print, source: str = "en", handled: Optional[Set[Tuple[str, int]]] = None) -> TypedScan:
     """Bileşen metinlerini UnityTextItem olarak çıkarır (format_type='typed', key_id = JSON ağaç yolu).
     handled: başka okuyucuların (I2, Utage) işlediği (dosya, nesne) çiftleri; genel taramada atlanır."""
+    with _old_objects_frozen():
+        return _scan(info, log, source, handled or set())
+
+
+def _scan(info: Any, log: LogFn, source: str, handled: Set[Tuple[str, int]]) -> TypedScan:
     import text_discovery as td
     from engine_unity import UnityTextItem, build_scenes
 
@@ -774,7 +798,7 @@ def scan(info: Any, log: LogFn = print, source: str = "en", handled: Optional[Se
     items: List[Any] = []
     counts: Dict[str, int] = defaultdict(int)
     tmp_glyphs: Set[int] = set()
-    handled = handled or set()
+    generators: Dict[str, Any] = {}
     candidates: List[Tuple[str, str, int, List[Any], str, tuple]] = []   # genel bileşen metinleri (kanal kararı sonda)
     # Naninovel: sahnedeki UI Text/TMP yazıları prefab yer tutucularıdır ("Lorem ipsum", "Choice text"); oyun
     # açılınca managed text belgelerinden doldurulur. Bu yüzden alınmaz, gerçek metin senaryolardan okunur.
@@ -785,8 +809,9 @@ def scan(info: Any, log: LogFn = print, source: str = "en", handled: Optional[Se
             env = open_container(info, container)
         except Exception as error:
             log(f"{container} açılamadı: {error}")
+            untranslated.note(untranslated.FORMAT, container)
             continue
-        if not attach_generator(env, info, log):
+        if not attach_generator(env, info, log, generators):
             break
         objects = {(o.assets_file.name, o.path_id): o for o in env.objects}
         fsm_trees: List[Tuple[Any, Tuple[str, ...], dict]] = []
@@ -919,7 +944,9 @@ def write(info: Any, translations: Dict[str, str], items: List[Any], log: LogFn 
         if item.format_type == FORMAT and not is_joined(item):   # birleşen satır taslağı yalnızca XUnity'ye gider
             by_container[item.source_file].append(item)
     written = 0
-    language_name = LANGUAGE_NAMES.get(target)
+    # Hedef dilin kendi adı: oyunun dil menüsündeki "English" yazısı bununla değiştirilir
+    language_name = SUPPORTED_LANGUAGES[target].name_native if target in SUPPORTED_LANGUAGES else None
+    generators: Dict[str, Any] = {}
     for container, container_items in by_container.items():
         path = Path(info.data_dir) / container
         if not path.is_file():
@@ -936,7 +963,7 @@ def write(info: Any, translations: Dict[str, str], items: List[Any], log: LogFn 
         # Bellekten açılan dosyanın bağlı olduğu dosyalar (globalgamemanagers.assets…) o anki çalışma klasöründe
         # aranırdı; oyunun klasörü gösterilmezse betik türleri çözülemez ve hiçbir senaryo yazılamaz
         env.path = str(Path(info.data_dir))
-        if not attach_generator(env, info, log):
+        if not attach_generator(env, info, log, generators):
             continue
         expected: Dict[Tuple[str, int], List[Tuple[Any, str]]] = defaultdict(list)
         failures: List[str] = []
@@ -1044,7 +1071,7 @@ def write(info: Any, translations: Dict[str, str], items: List[Any], log: LogFn 
         data_bytes = env.file.save(packer="lz4") if isinstance(env.file, BundleFile) else env.file.save()
         del env
         gc.collect()
-        if not _verify(data_bytes, info, expected, container, str(Path(info.data_dir))):
+        if not _verify(data_bytes, info, expected, container, str(Path(info.data_dir)), generators):
             raise RuntimeError(f"{container}: kaydedilen paket doğrulanamadı; oyun dosyası değiştirilmedi")
         if is_addressable(container):
             # Önce katalog: CRC denetimi kapalı ama paket eski kalırsa zararsız; tersi oyunu açılmaz yapar
@@ -1060,12 +1087,12 @@ def _disable_crc(info: Any, bundle: Path, log: LogFn) -> None:
     from fileio import atomic_write
 
     catalog = unity_localization.catalog_path(info)
-    text = catalog.read_text(encoding="utf-8")
-    new, found = unity_localization.zero_crcs(text, [bundle.stem.lower()])
+    old = catalog.read_bytes()
+    new, found = unity_localization.disable_crcs(old, [bundle.stem.lower()])
     if not found:
         raise RuntimeError(f"{bundle.name}: Addressables kataloğunda kaydı yok; oyun dosyası değiştirilmedi")
-    if new != text:
-        atomic_write(catalog, new.encode("utf-8"))
+    if new != old:
+        atomic_write(catalog, new)
         log(f"{bundle.name}: katalogdaki CRC denetimi kapatıldı")
 
 
@@ -1078,13 +1105,13 @@ def _file_name(env: Any, obj: Any, container: str) -> str:
 
 
 def _verify(data: bytes, info: Any, expected: Dict[Tuple[str, int], List[Tuple[Any, str]]], container: str = "",
-            folder: str = "") -> bool:
+            folder: str = "", generators: Optional[Dict[str, Any]] = None) -> bool:
     """Yeni paket açılıyor ve değişen her alan yazılan değeri taşıyor mu."""
     try:
         env = open_container(info, container, data)
         if folder:
             env.path = folder
-        if not attach_generator(env, info, lambda _m: None):
+        if not attach_generator(env, info, lambda _m: None, generators):
             return False
         found = 0
         for obj in env.objects:

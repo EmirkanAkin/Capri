@@ -6,8 +6,9 @@ doğal adlar ve yapay zeka sistem talimatı (prompt) oluşturucu.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,92 @@ def lower(text: str, lang: str = "en") -> str:
     if lang.split("-")[0] in _DOTTED_I:
         text = text.replace("I", "ı").replace("İ", "i")
     return text.lower()
+
+
+# ── Metnin dilini tanıma ───────────────────────────────────────────────────────────────────
+_KANA, _HANGUL, _HAN = re.compile(r"[\u3040-\u30ff]"), re.compile(r"[\uac00-\ud7af]"), re.compile(r"[\u3400-\u9fff]")
+_CYRILLIC, _ARABIC = re.compile(r"[\u0400-\u04ff]{2}"), re.compile(r"[\u0600-\u06ff]{2}")
+_UKRAINIAN, _RUSSIAN = re.compile(r"[іїєґ]", re.I), re.compile(r"[ыэъё]", re.I)
+_TRADITIONAL, _SIMPLIFIED = re.compile(r"[們說這還會個來對時麼嗎沒為過]"), re.compile(r"[们说这还会个来对时么吗没为过]")
+# Latin alfabeli dillerin en sık sözcükleri. İki dilde birden olan sözcük ikisine de yarım sayılır.
+_COMMON_WORDS = {code: frozenset(words.split()) for code, words in {
+    "en": "the and you your is are was it that this what have not to of for with but my me we he she they do don't can "
+          "will i'm it's be on at so just know all here there no yes how",
+    "de": "der die das und ist nicht ich du sie wir ihr mit auf für ein eine einen aber auch noch was wie zu im den dem "
+          "mir mich dich dir hier ja nein kann hast habe war sind bist wenn schon",
+    "fr": "le la les des une est pas vous nous avec mais pour dans sur je tu il elle que qui ce c'est j'ai un et de du au "
+          "mon ma ton ta oui non bien plus tout suis être comme",
+    "es": "el la los las que de una un por para con del pero muy está estoy eres es no sí y en lo se me te mi tu su qué "
+          "cómo bien aquí todo más hay ser",
+    "it": "il lo la gli che di non sono per una un della questo quello anche molto è e ma come cosa mi ti si ho hai con "
+          "del bene tutto più qui perché sei",
+    "pt": "o os as que de não uma um por para com do da mas muito está estou você é eu isso então aqui vou sim meu minha "
+          "se me no na ele ela bem tudo mais",
+    "pl": "nie to się jest że na co jak ale tak czy już mi ci mnie ciebie w z do i jestem dla tylko tu może być był mam "
+          "masz wszystko dobrze",
+    "nl": "de het een en is niet ik je jij wij van dat die op met voor maar ook nog wat hoe zijn heb hebt ben hier ja nee "
+          "kan mijn wel naar als er",
+    "tr": "ve bir bu da de ne için ile mi mı çok daha ama gibi ben sen biz siz evet hayır var yok değil şey neden şimdi "
+          "bana sana beni seni kadar sonra her hiç"}.items()}
+_LATIN_WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
+_TAG = re.compile(r"\{[^{}]*\}|\[[^\[\]]*\]|<[^<>]*>|\\[A-Za-z]+\[[^\]]*\]|%\w+")
+IDENTIFY_SAMPLE = 3000
+
+
+def identify(texts: Sequence[str], default: str = "en", skip: str = "") -> str:
+    """Metinlerin dili: önce alfabe (Japonca, Korece, Çince, Rusça, Ukraynaca, Arapça), Latin alfabesinde en sık
+    sözcükler. Emin olunamazsa default. skip: aranmayan dil (hedef dil: yarısı çevrilmiş oyunun kaynağı sanılmasın)."""
+    lines = [t for t in texts if isinstance(t, str) and t.strip()]
+    if not lines:
+        return default
+    sample = lines[::max(1, len(lines) // IDENTIFY_SAMPLE)][:IDENTIFY_SAMPLE]      # liste alfabetik olabilir: baştan sona
+    found = _by_script(sample) or _by_words(sample, _base(skip))
+    return found if found and found != skip else default
+
+
+def _by_script(sample: Sequence[str]) -> str:
+    def share(rx) -> float:
+        return sum(1 for t in sample if rx.search(t)) / len(sample)
+    if share(_KANA) > 0.2:
+        return "ja"
+    if share(_HANGUL) > 0.2:
+        return "ko"
+    if share(_HAN) > 0.3:
+        return "zh-TW" if share(_TRADITIONAL) > share(_SIMPLIFIED) else "zh-CN"
+    if share(_CYRILLIC) > 0.4:
+        return "uk" if share(_UKRAINIAN) > share(_RUSSIAN) else "ru"
+    return "ar" if share(_ARABIC) > 0.4 else ""
+
+
+def _by_words(sample: Sequence[str], skip: str) -> str:
+    counts: Dict[str, int] = {}
+    total = 0
+    for text in sample:
+        for word in _LATIN_WORD.findall(_TAG.sub(" ", text.replace("\u2019", "'")).lower()):
+            counts[word] = counts.get(word, 0) + 1
+            total += 1
+    scores = {code: 0.0 for code in _COMMON_WORDS if code != skip}
+    for word, n in counts.items():
+        owners = [code for code in scores if word in _COMMON_WORDS[code]]
+        for code in owners:
+            scores[code] += n / len(owners)
+    (best, high), (_next, second) = sorted(scores.items(), key=lambda kv: -kv[1])[:2]
+    return best if high >= 5 and high >= 0.08 * total and high >= 1.4 * second else ""
+
+
+def spoken(setting: str, texts: Sequence[str], target_lang: str = "", default: str = "en") -> str:
+    """Modele bildirilecek kaynak dil. Ayar "Otomatik" ya da hazır gelen İngilizce ise metinlerden tanınır. Başka bir dil
+    elle seçildiyse o geçerlidir; yalnızca Latin alfabeli bir dil seçiliyken oyun başka alfabedeyse metne uyulur.
+    default: tanınamazsa (ör. motorun kendi dosyasında yazan dil)."""
+    found = identify(texts, "", target_lang)
+    if (setting or "auto") in ("auto", "en"):
+        if not found and _base(target_lang) == "en" and identify(texts, "") == "en":
+            return "en"              # oyun zaten İngilizce: motorun varsayılan dili (ör. KAG'de Japonca) sanılmasın
+        return found or default or "en"
+    return found if found in NON_LATIN and setting not in NON_LATIN else setting
+
+
+NON_LATIN = frozenset(("ja", "ko", "zh", "zh-CN", "zh-TW", "ru", "uk", "ar"))
 
 
 # ── Oyunun dil seçim listesi ───────────────────────────────────────────────────────────────
@@ -141,8 +228,6 @@ def get_all_target_languages() -> List[Tuple[str, str]]:
     """Arayüz açılır menüsü için liste döndürür: [('Türkçe (tr)', 'tr'), ...]"""
     res = []
     for code, lang in SUPPORTED_LANGUAGES.items():
-        if code == "en":
-            continue  # İngilizce hedef değil genellikle kaynaktır
         label = f"{lang.name_native} ({lang.name_en})"
         res.append((label, code))
     return res
@@ -155,22 +240,6 @@ def get_all_source_languages() -> List[Tuple[str, str]]:
         label = f"{lang.name_native} ({lang.name_en})"
         res.append((label, code))
     return res
-
-
-def speaker_note(items, speakers, target_lang_code: str = "tr") -> str:
-    """Partideki satırları kimin söylediği (liste sırası → karakter). Liste ve beklenen yanıt biçimi değişmez; model
-    yalnızca cinsiyet, hitap ve üslup için kullanır."""
-    from translation_plan import context_note      # paketten önceki satırlar (bağlam)
-    context = context_note(items, target_lang_code)
-    pairs = [(i, speakers[text]) for i, text in enumerate(items) if speakers.get(text)] if speakers else []
-    if not pairs:
-        return context
-    listed = ", ".join(f"{i}: {name}" for i, name in pairs)
-    if target_lang_code == "tr":
-        return ("\n\nKonuşan karakterler (listedeki sıra numarası, 0'dan başlar → karakter). Hitap ve üslubu buna göre "
-                f"seç; karakter adını çeviriye ekleme: {listed}") + context
-    return ("\n\nSpeakers (index in the list, starting at 0 → character). Use them to choose grammatical gender, "
-            f"formality and tone; do not add the name to the translation: {listed}") + context
 
 
 def build_system_instruction(
@@ -189,8 +258,8 @@ def build_system_instruction(
     if target.code == "tr":
         return (
             f"Sen profesyonel bir video oyunu ve görsel roman ({game_engine}) çevirmenisin; metinleri Türkçeye çevirirsin.\n"
-            f"Görevin: Verilen JSON string listesindeki her öğeyi Türkçeye çevirmek. Metinler çoğunlukla {src_name}; "
-            "başka dilde (ör. Japonca) öğe de olabilir, hepsini Türkçeye çevir.\n"
+            f"Görevin: Verilen numaralı JSON nesnesindeki her metni Türkçeye çevirmek. Metinler çoğunlukla {src_name}; "
+            "başka dilde (ör. Japonca) metin de olabilir, hepsini Türkçeye çevir.\n"
             "Kurallar:\n"
             "1. Tamamen doğal, akıcı günlük konuşma dili kullan; deyimleri Türkçe karşılıklarıyla ver, kelimesi "
             "kelimesine çevirme.\n"
@@ -202,40 +271,42 @@ def build_system_instruction(
             "'napıyosun' değil 'oluyor', 'bir', 'ne yapıyorsun'); kaynakta karakter özellikle şiveli konuşmuyorsa "
             "ağız taklidi yapma.\n"
             "4. Sansür yapma, yetişkin/argo ifadeleri sahnenin doğallığına uygun çevir.\n"
-            "5. Bir öğe birden çok satır olabilir (\\n): satırlar tek bir mesajdır ve cümleler satırlara bölünmüş "
-            "olabilir; öğeyi bütün olarak, anlamı bozmadan çevir. Satır sayısını yaklaşık koru, satır sonlarının yerini "
+            "5. Bir metin birden çok satır olabilir (\\n): satırlar tek bir mesajdır ve cümleler satırlara bölünmüş "
+            "olabilir; metni bütün olarak, anlamı bozmadan çevir. Satır sayısını yaklaşık koru, satır sonlarının yerini "
             "Türkçe cümleye göre seç.\n"
             "6. Satır başındaki 'Ad:' biçimindeki konuşmacı etiketlerinde özel adları koru, unvan ve rol adlarını çevir "
             "(Shop assistant: → Mağaza görevlisi:).\n"
             "7. Ses yansımalarını ve inlemeleri Türkçe okunuşa uyarla ya da olduğu gibi bırak.\n"
             "8. Oyun etiketlerini ({i}, {b}, {color=...}, [NAME], {0}, [mc], \\C[2], %1 vb.) ve değişkenlerini harfi "
             "harfine koru.\n"
-            "9. Giriş listesindeki öğe sayısı ile çıktıdaki öğe sayısı BİREBİR AYNI olmalı; öğeleri birleştirme, bölme.\n"
-            "10. YALNIZCA geçerli bir JSON listesi (array of strings) döndür."
+            "9. Her numaranın yanıtı yalnızca o numaranın çevirisi olmalı: metinleri birleştirme, bölme, atlama; cümle "
+            "sonraki numarada sürse bile her numarayı kendi içinde çevir.\n"
+            '10. YALNIZCA aynı numaralarla geçerli bir JSON nesnesi döndür: {"1": "çeviri", "2": "çeviri"}'
         )
     else:
         return (
             f"You are a professional video game and visual novel ({game_engine}) translator into {target.name_en}.\n"
-            f"Your task: Translate every item of the given JSON list of strings to natural, fluent {target.name_en} "
-            f"({target.name_native}). The texts are mostly {src_name}; items in another language (e.g. Japanese) may "
+            f"Your task: Translate every text of the given numbered JSON object to natural, fluent {target.name_en} "
+            f"({target.name_native}). The texts are mostly {src_name}; texts in another language (e.g. Japanese) may "
             f"also appear, translate them all into {target.name_en}.\n"
             "Rules:\n"
             f"1. Use natural, conversational, fluent {target.name_en}. Adapt idioms accurately to colloquial speech.\n"
             f"2. Output only {target.name_en}: do not leave source-language words untranslated and never write in "
             "another language or script; only proper names, brand names and honorifics (-san, -kun) stay as they are.\n"
             "3. Never censor: translate adult/mature content, slang, and profanity faithfully to fit character personalities.\n"
-            "4. An item may span several lines (\\n): the lines are one message and sentences may be split across "
-            "them; translate the item as a whole, keep roughly the same number of lines and place the breaks where they "
+            "4. A text may span several lines (\\n): the lines are one message and sentences may be split across "
+            "them; translate the text as a whole, keep roughly the same number of lines and place the breaks where they "
             f"fit the {target.name_en} sentence.\n"
             "5. Strictly preserve all game tags, codes, formatters, and variables ({i}, {b}, {0}, [NAME], <color=...>, [mc], \\C[2], %1, etc.) verbatim.\n"
-            "6. The output array MUST have the EXACT SAME length and element order as the input array.\n"
-            "7. Return ONLY a valid JSON array of strings (no markdown wrapping, no extra keys)."
+            "6. The answer for a number must be the translation of that number only: never merge, split or skip texts, "
+            "even when a sentence continues in the next number.\n"
+            '7. Return ONLY a valid JSON object with the same numbers: {"1": "translation", "2": "translation"}'
         )
 
 
 # Font uyumu için her dilin ayırt edici karakterleri
 LANGUAGE_CHARS: Dict[str, str] = {
-    "tr": "çğıİöşüÇĞÖŞÜ", "de": "äöüßÄÖÜ", "es": "áéíñóúü¿¡", "fr": "àâçéèêëîïôùûœ", "it": "àèéìòù",
+    "en": "", "tr": "çğıİöşüÇĞÖŞÜ", "de": "äöüßÄÖÜ", "es": "áéíñóúü¿¡", "fr": "àâçéèêëîïôùûœ", "it": "àèéìòù",
     "pt": "ãáâçéêíóõú", "pt-BR": "ãáâçéêíóõú", "pl": "ąćęłńóśźżŁŚŻ", "nl": "ëéï",
     "ru": "абвгдеёжзийклмнопрстуфхцчшщъыьэюя", "uk": "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя",
     "ar": "ابتثجحخدذرزسشصضطظعغفقكلمنهوي", "ja": "あいうアイウ日本語", "ko": "한국어가나다", "zh-CN": "简体中文的是", "zh-TW": "繁體中文的是",

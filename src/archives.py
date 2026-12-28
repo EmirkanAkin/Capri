@@ -21,7 +21,7 @@ import zlib
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Tuple
 
-from fileio import atomic_write
+from fileio import atomic_write, inside
 
 LogFn = Callable[[str], None]
 
@@ -64,8 +64,8 @@ class DirContainer(Container):
     def write(self, changes: Dict[str, bytes], log: LogFn = print) -> List[Path]:
         written = []
         for name, data in changes.items():
-            target = (self.path / name).resolve()
-            if self.path.resolve() not in target.parents:
+            target = inside(self.path, name)
+            if not target:
                 raise ValueError(f"Güvensiz yol: {name}")
             _replace_file(target, lambda out, d=data: out.write(d))
             written.append(target)

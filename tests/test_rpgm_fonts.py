@@ -1,5 +1,6 @@
 """RPG Maker MV / MZ: fontta olmayan harfler için yedek font. Oyunun kendi fontu aynen kalır, yalnızca eksik harfler
 yedekten gelir; yedekten geri dönünce her şey eski hâline döner."""
+import io
 import json
 import os
 import re
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import download
 import fallback_font
 import rpgm_fonts
 from backup_system import create_game_backup, list_game_backups, restore_game_backup
@@ -126,17 +128,7 @@ def test_mv_fallback_is_loaded_when_the_game_starts(tmp_path):
 
 
 def test_download_is_verified(tmp_path, monkeypatch):
-    class Resp:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def read(self):
-            return b"not a font"
-
-    monkeypatch.setattr(fallback_font.urllib.request, "urlopen", lambda *a, **k: Resp())
+    monkeypatch.setattr(download, "open_url", lambda url, timeout=60: io.BytesIO(b"x" * fallback_font.NOTO_SIZE))
     with pytest.raises(RuntimeError, match="doğrulanamadı"):
         fallback_font.download_noto(tmp_path / "x.ttf")
     assert not (tmp_path / "x.ttf").exists()

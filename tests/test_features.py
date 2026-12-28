@@ -2,13 +2,17 @@
 Özellik testleri: bulut çevirisi, iptal/devam, paralel Gemini,
 çeviri editörü, inceleme raporu, sözlük editörü, JSON çevirici ve yama paylaşımı.
 """
+import contextlib
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
+import gemini_translate
 import app_modern
+import game_terms
+import project_store
 import providers
 from test_app import make_bridge, make_rpgmaker_game, run_sync
 
@@ -27,7 +31,7 @@ class _FakeCloud(BaseHTTPRequestHandler):
         if "text" in body:  # DeepL
             out = {"translations": [{"text": "TR " + t} for t in body["text"]]}
         else:  # OpenAI
-            items = json.loads(body["messages"][1]["content"].split("\n", 1)[1])
+            items = json.loads(body["messages"][1]["content"].split("\n", 1)[1]).values()
             out = {"choices": [{"message": {"content": json.dumps({"translations": [f"TR {x}" for x in items]})}}]}
         data = json.dumps(out).encode()
         self.send_response(200)
@@ -131,7 +135,7 @@ def test_cancel_keeps_progress_and_marks_paused(tmp_path, monkeypatch, fake_clou
 
 def test_gemini_parallel_workers_use_all_keys(tmp_path, monkeypatch):
     import engine_renpy
-    used = []
+    used, started = [], threading.Barrier(3)
 
     class Resp:
         def __init__(self, items):
@@ -148,17 +152,21 @@ def test_gemini_parallel_workers_use_all_keys(tmp_path, monkeypatch):
             return self.data
 
     def fake_urlopen(req, timeout=0):
-        used.append(req.headers.get("X-goog-api-key"))
-        threading.Event().wait(0.003)          # gerçek istek gibi biraz sürer: işçiler ortak kuyruğu paylaşır
+        key = req.headers.get("X-goog-api-key")
+        first = key not in used
+        used.append(key)
+        if first:                              # her işçinin ilk isteği öbürlerini bekler: yavaş makinede kuyruk erken bitmesin
+            with contextlib.suppress(threading.BrokenBarrierError):
+                started.wait(timeout=10)
         prompt = json.loads(req.data)["contents"][0]["parts"][0]["text"]
-        return Resp(json.loads(prompt[prompt.index("\n[") + 1:]))
+        return Resp(list(json.loads(prompt.split("(JSON):\n", 1)[1]).values()))
 
-    monkeypatch.setattr(engine_renpy.urllib.request, "urlopen", fake_urlopen)
-    monkeypatch.setattr(engine_renpy, "load_gemini_api_keys", lambda: ["key-a", "key-b", "key-c"])
-    monkeypatch.setattr(engine_renpy.time, "sleep", lambda s: None)
+    monkeypatch.setattr(gemini_translate.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_keys", lambda: ["key-a", "key-b", "key-c"])
+    monkeypatch.setattr(gemini_translate.time, "sleep", lambda s: None)
     missing = [f"Line number {i}" for i in range(400)]
     cache = {}
-    engine_renpy.translate_with_gemini(missing, cache, tmp_path / "g.json", "key-a", log=lambda s: None)
+    gemini_translate.translate_with_gemini(missing, cache, tmp_path / "g.json", "key-a", log=lambda s: None)
     assert all(cache[m] == f"TR {m}" for m in missing)
     assert set(used) == {"key-a", "key-b", "key-c"}
 
@@ -184,7 +192,7 @@ def test_review_report_lists_failed_lines(tmp_path, monkeypatch):
     bridge = make_bridge(tmp_path, monkeypatch, model="gemini")
     bridge._select_game(str(make_rpgmaker_game(tmp_path / "game")))
     cache_path = bridge._cache_path()
-    app_modern._write_json(cache_path, {"Good line": "İyi satır"})
+    project_store.write_json(cache_path, {"Good line": "İyi satır"})
     bridge._record_review(cache_path, {"Broken line"})
     data = bridge.editor_load("gemini", only_review=True)
     assert [i["src"] for i in data["items"]] == ["Broken line"]
@@ -216,7 +224,7 @@ def test_json_translator_page(tmp_path, monkeypatch, fake_ollama):
 def test_patch_export_import(tmp_path, monkeypatch):
     bridge = make_bridge(tmp_path, monkeypatch, model="gemini")
     bridge._select_game(str(make_rpgmaker_game(tmp_path / "game")))
-    app_modern._write_json(bridge._cache_path(), {"Hello": "Merhaba"})
+    project_store.write_json(bridge._cache_path(), {"Hello": "Merhaba"})
     target = tmp_path / "demo.capripatch"
 
     class Win:
@@ -225,7 +233,7 @@ def test_patch_export_import(tmp_path, monkeypatch):
 
     bridge._window = Win()
     assert bridge.export_patch() == str(target)
-    app_modern._write_json(bridge._cache_path(), {})
+    project_store.write_json(bridge._cache_path(), {})
     assert bridge.import_patch() is True
     assert json.loads(bridge._cache_path().read_text(encoding="utf-8")) == {"Hello": "Merhaba"}
 
@@ -261,7 +269,6 @@ def test_csv_roundtrip_takes_only_safe_edits_for_this_game(tmp_path, monkeypatch
 
 def test_csv_import_through_the_bridge_updates_cache_and_review(tmp_path, monkeypatch):
     import json
-    import app_modern
     bridge = make_bridge(tmp_path, monkeypatch) if "make_bridge" in globals() else None
     if bridge is None:
         import pytest
@@ -272,29 +279,28 @@ def test_csv_import_through_the_bridge_updates_cache_and_review(tmp_path, monkey
     path = bridge._cache_path("gemini")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"Hello": "Merhaba"}), encoding="utf-8")
-    app_modern.review_path_for(path).parent.mkdir(parents=True, exist_ok=True)
-    app_modern.review_path_for(path).write_text(json.dumps(["Hello", "Bye"]), encoding="utf-8")
+    project_store.review_path_for(path).parent.mkdir(parents=True, exist_ok=True)
+    project_store.review_path_for(path).write_text(json.dumps(["Hello", "Bye"]), encoding="utf-8")
     csv_file = tmp_path / "t.csv"
     csv_file.write_bytes("Kaynak;Çeviri\r\nHello;Selam\r\nBye;Hoşça kal\r\n".encode("cp1254"))   # Excel'in ANSI kaydı
     assert bridge._apply_csv_file(csv_file, "gemini")
     assert json.loads(path.read_text(encoding="utf-8")) == {"Hello": "Selam", "Bye": "Hoşça kal"}
-    assert not app_modern.review_path_for(path).exists()
+    assert not project_store.review_path_for(path).exists()
 
 
 def test_lost_game_terms_are_flagged_for_review(tmp_path, monkeypatch):
     """Karakter/yer adı kaynakta var, çeviride yoksa satır incelenmeye düşer; ekli hâli ("Elena'ya") sorun değildir."""
     import json
-    import app_modern
     cache = {"Elena smiled.": "Elena gülümsedi.", "Talk to Elena now.": "Şimdi Helen ile konuş.",
              "Give it to Elena.": "Onu Elena'ya ver.", "Go to Rivermoor.": "Nehirbayır'a git.",
              "Rivermoor is far.": "Nehir köyü uzak.", "the elena flower": "elena çiçeği", "Bye": "Bye"}
     terms = {"Elena": "Elena", "Rivermoor": "Nehirbayır", "ab": "x", "Ghost": ""}
-    assert sorted(app_modern.term_inconsistencies(cache, terms)) == ["Rivermoor is far.", "Talk to Elena now."]
+    assert sorted(game_terms.term_inconsistencies(cache, terms)) == ["Rivermoor is far.", "Talk to Elena now."]
     bridge = make_bridge(tmp_path, monkeypatch)
     path = tmp_path / "c.json"
     path.write_text(json.dumps(cache), encoding="utf-8")
     bridge._record_review(path, {"Bye"}, terms)
-    review = json.loads(app_modern.review_path_for(path).read_text(encoding="utf-8"))
+    review = json.loads(project_store.review_path_for(path).read_text(encoding="utf-8"))
     assert review == ["Bye", "Rivermoor is far.", "Talk to Elena now."]
 
 
@@ -304,7 +310,7 @@ def test_diagnostics_package_has_log_info_and_no_secrets(tmp_path, monkeypatch):
     import app_modern
     bridge = make_bridge(tmp_path, monkeypatch)
     bridge._settings["openai_key_test"] = "sk-GIZLI"
-    log = app_modern.DATA_DIR / "capri.log"
+    log = project_store.DATA_DIR / "capri.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_bytes(("x" * 3_000_000 + "\nson satır\n").encode("utf-8"))
     target = bridge._write_diagnostics(tmp_path / "out" / "tani.zip")
@@ -323,11 +329,10 @@ def test_diagnostics_hide_the_windows_user_folder(tmp_path, monkeypatch):
     import json
     import zipfile
     from pathlib import Path as _P
-    import app_modern
     bridge = make_bridge(tmp_path, monkeypatch)
     home = str(_P.home())
     bridge._settings["scan_folders"] = [home + "/Games"]
-    log = app_modern.DATA_DIR / "capri.log"
+    log = project_store.DATA_DIR / "capri.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_bytes(f"Oyun açıldı: {home}/Desktop/Oyun ve {json.dumps(home)}".encode("utf-8"))
     target = bridge._write_diagnostics(tmp_path / "t.zip")

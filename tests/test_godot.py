@@ -89,7 +89,7 @@ def test_scene_texts_binary_and_text():
     text = ('[gd_scene format=2]\n[node name="A" type="Label"]\ntext = "Two\nlines \\"quoted\\""\n'
             'rect_size = Vector2( 1, 2 )\n[node name="B" type="Button"]\nhint_tooltip = "Tip"\ntext = "123"\n'
             '[sub_resource type="X" id=1]\ntext = "not a node"\n')
-    assert eg.text_scene_texts(text) == ['Two\nlines "quoted"', "Tip"]
+    assert eg._picked(eg.text_scene_props(text)) == ['Two\nlines "quoted"', "Tip"]
 
 
 def test_po_messages():
@@ -224,6 +224,6 @@ def test_custom_scene_properties_use_property_channels():
             '[node name="L" type="Label"]\ntext = "Start"\n')
     pairs = eg.text_scene_props(text)
     assert ("dialogue", "Thanks") in pairs and ("anim_name", "walk") in pairs
-    assert eg.text_scene_texts(text) == ["Start"], "bilinen özellikler değişmedi"
+    assert eg._picked(eg.text_scene_props(text)) == ["Start"], "bilinen özellikler değişmedi"
     accepted = eg._accepted_props([("a.tscn", p, v) for p, v in pairs])
     assert accepted == {"dialogue"}

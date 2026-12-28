@@ -1,12 +1,18 @@
 """Çeviri çıktısı denetimi, Gemini'de ikinci model, model sırası ve RPG Maker mesajlarının tek birim olarak çevrilmesi."""
+import importlib
 import io
 import json
 
+import pytest
+
+import gemini_translate
 import engine_renpy
+import languages
 import providers
 import translation_check as tc
 from languages import language_names, lower, upper
-from engine_rpgmaker import join_speaker, speaker_sources
+from test_app import make_bridge, make_rpgmaker_game, run_sync
+from engine_rpgmaker import condition_translations, join_speaker, speaker_sources
 
 
 def test_problem_flags_only_certain_signs():
@@ -24,6 +30,81 @@ def test_problem_flags_only_certain_signs():
     assert not tc.acceptable_retry("夢魔の世界に乗り込んだ英雄", "the hero who went into the world of succubi and won")
 
 
+def test_unchanged_sentences_are_caught_even_without_function_words():
+    for line in ("good for a nap…!", "Did I say that…?", "Try to remember on your own.", "if(s[4])Keep the old one"):
+        assert tc.problem(line, line) == tc.SOURCE_LANGUAGE and tc.stale(line, line), line
+    for line in ("Katana", "Emma. Emma, Emma…", "Ah, ah, aaaaa mmm.", "Falcion +2", "Vay be, öldü adam.", "The Black Moon Order",
+                 "if(s[4])\"Ben \\nu[4].\"", "100 Yenlik Madeni Para", "o zaman defol git buradan."):
+        assert not tc.problem(line, line), line
+    assert not tc.acceptable_retry("good for a nap…!", "good for a nap…!"), "iki model de çevirmediyse incelemeye düşer"
+
+
+def test_unchanged_japanese_is_never_a_finished_translation():
+    assert tc.problem("設定を変更する", "設定を変更する") and tc.problem("設定を変更する", "設定を変更する", "en")
+    assert not tc.problem("設定を変更する", "設定を変更する", "ja") and not tc.problem("Hieeーーー!", "Hieeーーー!"), "süs çizgisi"
+
+
+def test_choice_conditions_are_kept_away_from_the_model():
+    lines = ["if(s[307])Recycle \\v[307]", "Leave if(v[2]==1)", "if(s[1])", "No if in sight (really)", "en(s[2])if(s[3])Go"]
+    assert speaker_sources(lines) == ["Recycle \\v[307]", "Leave", "if(s[1])", "No if in sight (really)", "Go"]
+    joined = join_speaker(lines, {"Recycle \\v[307]": "Geri dönüştür \\v[307]", "Leave": "Ayrıl", "Go": "Git"})
+    assert joined == {lines[0]: "if(s[307])Geri dönüştür \\v[307]", lines[1]: "Ayrıl if(v[2]==1)", lines[4]: "en(s[2])if(s[3])Git"}
+    old = {"if(s[1])Go home": "if(s[1])Eve git", "if(s[2])Acquire Locksmith": "if(s[2])Acquire Çilingir",
+           "if(s[3])Stay here": "if(s[3])Stay here"}
+    assert condition_translations(list(old), old) == {"Go home": "Eve git"}, "yarım çevrilmiş ve çevrilmemiş olan devralınmaz"
+
+
+@pytest.mark.parametrize("module, function", [("engine_unity", "translate_texts_unity"), ("engine_unreal", "translate_texts_unreal")])
+def test_unity_and_unreal_send_every_alphabet_and_renew_leftovers(tmp_path, monkeypatch, module, function):
+    sent = []
+
+    def fake(missing, cache, **_kw):
+        sent.extend(missing)
+        cache.update({m: "çeviri" for m in missing})
+
+    monkeypatch.setattr(gemini_translate, "translate_with_gemini", fake)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_key", lambda: "k")
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps({"はじめる": "はじめる", "good for a nap…!": "good for a nap…!", "Leave the room.": "Odadan çık."}),
+                    encoding="utf-8")
+    lines = ["はじめる", "Начать игру", "good for a nap…!", "Leave the room.", "12:30"]
+    run = getattr(importlib.import_module(module), function)
+    got = run(unique_sources=lines, cache_path=path, source_lang="ja", log=lambda *_: None)
+    assert sent == lines[:3] and got["はじめる"] == "çeviri" and got["12:30"] == "12:30"
+
+
+def test_spoken_language_follows_the_lines_when_the_setting_is_wrong():
+    japanese = ["設定を変更する", "はじめる", "OK"]
+    assert languages.spoken("en", japanese) == "ja" and languages.spoken("auto", japanese) == "ja"
+    assert languages.spoken("fr", ["Bonjour"]) == "fr" and languages.spoken("ja", ["Hello"]) == "ja"
+
+
+def test_conditional_choices_reach_the_game_whole_and_reuse_old_translations(tmp_path, monkeypatch):
+    game = make_rpgmaker_game(tmp_path / "game")
+    page = game / "www" / "data" / "Map001.json"
+    choices = ["if(s[1])Go home", "if(s[2])Acquire Locksmith", "Stay"]
+    page.write_text(json.dumps({"events": [None, {"pages": [{"list": [
+        {"code": 102, "indent": 0, "parameters": [choices, 0, 0, 2, 0]}, {"code": 0, "indent": 0, "parameters": []}]}]}]}), encoding="utf-8")
+    bridge = make_bridge(tmp_path, monkeypatch, model="gemini", memory=False)
+    bridge._select_game(str(game))
+    cache = bridge._cache_path()
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps({choices[0]: "if(s[1])Eve git", choices[1]: "if(s[2])Acquire Çilingir"}), encoding="utf-8")
+    sent = []
+
+    def fake(missing, cache, cache_path, *_a, **_kw):
+        sent.extend(missing)
+        cache.update({"Acquire Locksmith": "Çilingirliği öğren", "Stay": "Kal"})
+        cache_path.write_text(json.dumps(cache), encoding="utf-8")
+
+    monkeypatch.setattr(gemini_translate, "translate_with_gemini", fake)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_key", lambda: "k")
+    run_sync(bridge, "translate")
+    assert "Go home" not in sent and {"Acquire Locksmith", "Stay"} <= set(sent) and not any("if(" in x for x in sent)
+    written = json.loads(page.read_text(encoding="utf-8"))["events"][1]["pages"][0]["list"][0]["parameters"][0]
+    assert written == ["if(s[1])Eve git", "if(s[2])Çilingirliği öğren", "Kal"]
+
+
 def test_unreliable_models_go_last(tmp_path, monkeypatch):
     monkeypatch.setattr(tc, "_path", tmp_path / "q.json")
     monkeypatch.setattr(tc, "_health", {})
@@ -39,9 +120,9 @@ def test_translation_order_prefers_measured_quality_over_newest_alias():
     order = sorted(models, key=providers._gemini_rank)
     assert order[0] == "gemini-3.1-flash-lite" and order.index("gemini-3.5-flash-lite") > order.index(
         "gemini-3.1-flash-lite-preview") and order[-1] == "gemini-3.5-flash"
-    assert engine_renpy.fast_gemini_models(models)[0] == "gemini-3.1-flash-lite"
-    assert engine_renpy.fast_gemini_models(models, "gemini-3.5-flash")[0] == "gemini-3.5-flash", "kullanıcının seçimi önce"
-    picked = engine_renpy.fast_gemini_models(models, "gemini-flash-lite-latest")
+    assert gemini_translate.fast_gemini_models(models)[0] == "gemini-3.1-flash-lite"
+    assert gemini_translate.fast_gemini_models(models, "gemini-3.5-flash")[0] == "gemini-3.5-flash", "kullanıcının seçimi önce"
+    picked = gemini_translate.fast_gemini_models(models, "gemini-flash-lite-latest")
     assert picked[0] == "gemini-3.1-flash-lite", "bozduğu ölçülen seçim başa geçmez"
 
 
@@ -58,20 +139,20 @@ def test_gemini_retries_drifted_lines_with_another_model(tmp_path, monkeypatch):
 
     def urlopen(req, timeout):
         model = req.full_url.split("models/")[1].split(":")[0]
-        items = json.loads(json.loads(req.data)["contents"][0]["parts"][0]["text"].split("liste:\n", 1)[1])
+        items = list(json.loads(json.loads(req.data)["contents"][0]["parts"][0]["text"].split("(JSON):\n", 1)[1]).values())
         calls.append((model, list(items)))
         bad = model == "model-a"
         out = [("Bu biraz tuhaf görünけど..." if bad and "strange" in s else f"TR {s}") for s in items]
         return _Resp(json.dumps({"candidates": [{"content": {"parts": [{"text": json.dumps(out)}]}}]}).encode())
 
-    monkeypatch.setattr(engine_renpy.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(engine_renpy, "load_gemini_api_keys", lambda: ["k1"])
-    monkeypatch.setattr(engine_renpy, "fast_gemini_models", lambda order, preferred="auto": ["model-a", "model-b"])
-    monkeypatch.setattr(engine_renpy, "_write_cache_file", lambda *a, **k: None)
+    monkeypatch.setattr(gemini_translate.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_keys", lambda: ["k1"])
+    monkeypatch.setattr(gemini_translate, "fast_gemini_models", lambda order, preferred="auto": ["model-a", "model-b"])
+    monkeypatch.setattr(gemini_translate, "_write_cache_file", lambda *a, **k: None)
     monkeypatch.setattr(tc, "_path", tmp_path / "q.json")
     monkeypatch.setattr(tc, "_health", {})
     cache, failed = {}, set()
-    engine_renpy.translate_with_gemini(["This seems a little strange...", "Good morning."], cache, tmp_path / "c.json",
+    gemini_translate.translate_with_gemini(["This seems a little strange...", "Good morning."], cache, tmp_path / "c.json",
                                        "k1", log=lambda s: None, failed_out=failed)
     assert cache == {"This seems a little strange...": "TR This seems a little strange...", "Good morning.": "TR Good morning."}
     assert calls[1] == ("model-b", ["This seems a little strange..."]), "yalnızca bozuk satır, başka modelle"
@@ -158,20 +239,20 @@ def test_gemini_asks_again_for_lines_with_garbled_words(tmp_path, monkeypatch):
 
     def urlopen(req, timeout):
         model = req.full_url.split("models/")[1].split(":")[0]
-        items = json.loads(json.loads(req.data)["contents"][0]["parts"][0]["text"].split("liste:\n", 1)[1])
+        items = list(json.loads(json.loads(req.data)["contents"][0]["parts"][0]["text"].split("(JSON):\n", 1)[1]).values())
         calls.append((model, list(items)))
         out = [("Hepsini yutiyor!" if model == "model-a" else "Hepsini yutuyor!") if "Swallow" in s else f"TR {s}"
                for s in items]
         return _Resp(json.dumps({"candidates": [{"content": {"parts": [{"text": json.dumps(out)}]}}]}).encode())
 
-    monkeypatch.setattr(engine_renpy.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(engine_renpy, "load_gemini_api_keys", lambda: ["k1"])
-    monkeypatch.setattr(engine_renpy, "fast_gemini_models", lambda order, preferred="auto": ["model-a", "model-b"])
-    monkeypatch.setattr(engine_renpy, "_write_cache_file", lambda *a, **k: None)
+    monkeypatch.setattr(gemini_translate.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_keys", lambda: ["k1"])
+    monkeypatch.setattr(gemini_translate, "fast_gemini_models", lambda order, preferred="auto": ["model-a", "model-b"])
+    monkeypatch.setattr(gemini_translate, "_write_cache_file", lambda *a, **k: None)
     monkeypatch.setattr(tc, "_path", tmp_path / "q.json")
     monkeypatch.setattr(tc, "_health", {})
     cache = {}
-    engine_renpy.translate_with_gemini(["Swallow it all!", "Good morning."], cache, tmp_path / "c.json", "k1",
+    gemini_translate.translate_with_gemini(["Swallow it all!", "Good morning."], cache, tmp_path / "c.json", "k1",
                                        log=lambda s: None)
     assert cache["Swallow it all!"] == "Hepsini yutuyor!"
     assert calls[1] == ("model-b", ["Swallow it all!"]), "yalnızca bozuk satır, başka modelle"
@@ -182,20 +263,20 @@ def test_gemini_retries_lines_with_broken_tags_with_another_model(tmp_path, monk
 
     def urlopen(req, timeout):
         model = req.full_url.split("models/")[1].split(":")[0]
-        items = json.loads(json.loads(req.data)["contents"][0]["parts"][0]["text"].split("liste:\n", 1)[1])
+        items = list(json.loads(json.loads(req.data)["contents"][0]["parts"][0]["text"].split("(JSON):\n", 1)[1]).values())
         calls.append((model, list(items)))
         out = [("Bana ver, [ad]." if model == "model-a" else "Bana ver, [name].") if "[name]" in s else f"TR {s}"
                for s in items]
         return _Resp(json.dumps({"candidates": [{"content": {"parts": [{"text": json.dumps(out)}]}}]}).encode())
 
-    monkeypatch.setattr(engine_renpy.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(engine_renpy, "load_gemini_api_keys", lambda: ["k1"])
-    monkeypatch.setattr(engine_renpy, "fast_gemini_models", lambda order, preferred="auto": ["model-a", "model-b"])
-    monkeypatch.setattr(engine_renpy, "_write_cache_file", lambda *a, **k: None)
+    monkeypatch.setattr(gemini_translate.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_keys", lambda: ["k1"])
+    monkeypatch.setattr(gemini_translate, "fast_gemini_models", lambda order, preferred="auto": ["model-a", "model-b"])
+    monkeypatch.setattr(gemini_translate, "_write_cache_file", lambda *a, **k: None)
     monkeypatch.setattr(tc, "_path", tmp_path / "q.json")
     monkeypatch.setattr(tc, "_health", {})
     cache, failed = {}, set()
-    engine_renpy.translate_with_gemini(["Give it to me, [name].", "Good morning."], cache, tmp_path / "c.json", "k1",
+    gemini_translate.translate_with_gemini(["Give it to me, [name].", "Good morning."], cache, tmp_path / "c.json", "k1",
                                        log=lambda s: None, failed_out=failed)
     assert cache["Give it to me, [name]."] == "Bana ver, [name]." and not failed
     assert calls[1] == ("model-b", ["Give it to me, [name]."])
@@ -240,3 +321,14 @@ def test_language_list_names_the_replaced_source_language_in_the_target_language
 def test_case_conversion_follows_the_languages_own_letters():
     assert upper("istanbul ılık", "tr") == "İSTANBUL ILIK" and lower("IŞIK İZİ", "tr") == "ışık izi"
     assert upper("time", "en") == "TIME" and lower("TIME", "en") == "time"
+
+
+def test_instruction_leaked_into_the_answer_is_asked_again():
+    """Hy-MT2 1.8B etiketli satırda kendi talimatını da çevirip başa yazıyordu; etiketler tam olduğu için fark edilmiyordu."""
+    source = "You have {count} unread messages."
+    leaked = ("Çeviride aynı sayıda ayırıcı işareti korumanız gerekir. Bu sembolleri hiçbir şekilde atlamayın, değiştirmeyin "
+              "veya çevirmeyin; yerlerine dikkatlice bakın.\n\n{count} okunmamış mesajınız var.")
+    assert tc.problem(source, leaked) == tc.EXTRA_TEXT
+    assert tc.stale(source, leaked, "de") and tc.stale(source, leaked, "en")
+    assert not tc.problem(source, "{count} okunmamış mesajınız var.")
+    assert not tc.problem("Dear John,\n\nCome home.", "Sevgili John,\n\nEve dön."), "kaynaktaki boş satır korunur"

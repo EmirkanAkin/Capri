@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
 import text_discovery as td
+import untranslated
 import wolf_archive as wa
 import wolf_formats as wf
 from fileio import atomic_write
@@ -133,12 +134,14 @@ def _docs(info: WolfGameInfo, log: LogFn) -> List[Tuple[str, str, bytes, wf.Wolf
                 doc = wf.parse(kind, data, project.read_bytes() if project is not None else b"")
             except (wf.WolfFormatError, OSError) as exc:
                 log(f"WOLF dosyası okunamadı (atlandı): {rel}: {exc}")
+                untranslated.note(untranslated.FORMAT, rel)
                 continue
             doc.total = len(doc.slots)
             doc.candidates = list(doc.slots)
             info.parsed[rel] = (stamp, doc)
             info.decided = None
         if doc.encrypted:
+            untranslated.note(untranslated.ENCRYPTED, rel)
             if rel not in info.encrypted_files:
                 info.encrypted_files.append(rel)
             continue
@@ -340,7 +343,7 @@ def _encode_text(text: str, enc: str) -> Tuple[bytes, bool]:
     return data, lost
 
 
-def coverage(info: WolfGameInfo, log: LogFn = print):
+def coverage(info: WolfGameInfo, log: LogFn = print, ignore=None):
     """Oyunda kaynak dilde kalan cümleler (yer yer). Çeviri yazıldıktan sonra çağrılır."""
     docs = _docs(info, log)
     found = []
@@ -352,7 +355,7 @@ def coverage(info: WolfGameInfo, log: LogFn = print):
     for rel in text_files(info, docs):
         text, _enc = td.read_text_file((info.data_dir / rel).read_bytes())
         found += [(rel, line.text) for line in td.quoted_lines(text)]
-    return td.coverage(found, info.lang, PROTECTED_WOLF)
+    return td.coverage(found, info.lang, PROTECTED_WOLF, ignore=ignore)
 
 
 def extract_texts(info: WolfGameInfo, log: LogFn = print) -> List[WolfText]:

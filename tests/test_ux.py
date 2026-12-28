@@ -10,7 +10,16 @@ from pathlib import Path
 
 import pytest
 
+import engine_common
+import engine_unity
+import renpy_quality
+import gemini_translate
 import app_modern
+import game_detect
+import startup
+import line_checks
+import project_store
+import translation_editor
 from test_app import make_bridge, make_rpgmaker_game, run_sync
 
 SRC = Path(__file__).resolve().parent.parent / "src"
@@ -263,7 +272,7 @@ def test_renpy_text_estimate_counts_dialogue(tmp_path):
     (game / "tl" / "Turkish").mkdir(parents=True)
     (game / "script.rpy").write_text('label start:\n    e "Hello there, friend."\n    "A narrator line."\n    $ x = "code"\n    jump end\n', encoding="utf-8")
     (game / "tl" / "Turkish" / "script.rpy").write_text('    e "Merhaba arkadaşım."\n', encoding="utf-8")
-    stats = app_modern.estimate_renpy_text(game)
+    stats = game_detect.estimate_renpy_text(game)
     assert stats["unique"] == 2 and stats["exact"] is False and stats["chars"] == len("Hello there, friend.") + len("A narrator line.")
 
 
@@ -364,7 +373,7 @@ def test_unity_analysis_loads_assets_once_and_writes_nothing_to_game(tmp_path, m
 
 
 def test_cache_files_are_compact(tmp_path):
-    cache = app_modern.TranslationCache(tmp_path / "c.json")
+    cache = engine_common.TranslationCache(tmp_path / "c.json")
     cache.load()
     cache.set("a", "b")
     cache.save()
@@ -396,7 +405,7 @@ def test_editor_search_does_not_reread_or_revalidate_everything(tmp_path, monkey
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({f"line {i}": f"satır {i}" for i in range(2000)}), encoding="utf-8")
     checks, reads = [], []
-    real_valid, real_read = app_modern.prov.placeholders_valid, app_modern._read_json
+    real_valid, real_read = line_checks.placeholders_valid, project_store.read_json
 
     def counting_valid(s, t):
         checks.append(s)
@@ -406,13 +415,30 @@ def test_editor_search_does_not_reread_or_revalidate_everything(tmp_path, monkey
         reads.append(p)
         return real_read(p, d)
 
-    monkeypatch.setattr(app_modern.prov, "placeholders_valid", counting_valid)
-    monkeypatch.setattr(app_modern, "_read_json", counting_read)
+    monkeypatch.setattr(line_checks, "placeholders_valid", counting_valid)
+    monkeypatch.setattr(translation_editor, "read_json", counting_read)
     result = bridge.editor_load("gemini", "", False, 0, 80)
     assert result["total"] == 2000 and len(result["items"]) == 80
     assert len(checks) == 80, "yalnızca gösterilen satırlar doğrulanmalı"
     bridge.editor_load("gemini", "line 19", False, 0, 80)
     assert reads.count(path) == 1, "dosya değişmedikçe yeniden okunmamalı"
+
+
+def test_stats_forget_deleted_caches_and_do_not_reread_unchanged_ones(tmp_path, monkeypatch):
+    bridge = make_bridge(tmp_path, monkeypatch)
+    folder = project_store.DATA_DIR / "cache"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "a.json").write_text('{"Hello": "Merhaba", "Bye": "Hoşça kal"}', encoding="utf-8")
+    (folder / "b.json").write_text('{"Yes": "Evet"}', encoding="utf-8")
+    assert bridge.get_stats()["lines"] == 3
+    first = bridge._stats_cache
+    (folder / "b.json").unlink()
+    assert bridge.get_stats()["lines"] == 2
+    assert set(first) == {"a.json", "b.json"}, "önceki sözlük değişmez: o sırada başka bir iş parçacığı yazıyor olabilir"
+    saved = project_store.DATA_DIR / "stats_cache.json"
+    assert set(json.loads(saved.read_text(encoding="utf-8"))) == {"a.json"}
+    monkeypatch.setattr(app_modern, "read_json", lambda *a: pytest.fail("değişmeyen dosya yeniden okunmamalı"))
+    assert bridge.get_stats()["lines"] == 2
 
 
 # ── Güncellemeden sonra eski arayüz açılmamalı ───────────────────────────────
@@ -531,7 +557,7 @@ def test_declining_bepinex_with_no_open_text_is_not_reported_as_done(tmp_path, m
     _unity_game(tmp_path / "Game", runtime_il2cpp=True, tsv=False)
     calls = []
     monkeypatch.setattr(bridge, "_ask", lambda *a, **k: False)
-    monkeypatch.setattr(app_modern.engine_unity if hasattr(app_modern, "engine_unity") else __import__("engine_unity"),
+    monkeypatch.setattr(engine_unity if hasattr(app_modern, "engine_unity") else __import__("engine_unity"),
                         "translate_texts_unity", lambda **k: calls.append(1) or {})
     bridge._select_game(str(tmp_path / "Game"))
     run_sync(bridge, "translate")
@@ -629,7 +655,7 @@ def test_renpy_support_file_uses_target_language(tmp_path, code, folder, native)
     er.enable_turkish(info, True, log=lambda s: None)
     script = info.support_file.read_text(encoding="utf-8")
     assert f'config.default_language = "{folder}"' in script and f'Language("{folder}")' in script and native in script
-    assert ("_renptr_char_map" in script) == (code == "tr"), "Türkçe akrabalık tablosu başka dile girmemeli"
+    assert ("_capri_char_map" in script) == (code == "tr"), "Türkçe akrabalık tablosu başka dile girmemeli"
     if code != "tr":
         assert "Turkish" not in script and "Türkçe" not in script
 
@@ -656,8 +682,8 @@ def test_renpy_templates_get_target_language_and_no_turkish_tables(tmp_path, mon
         seen.update(target=target_lang, source=source_lang)
         cache.update({m: "Hallo" for m in missing})
 
-    monkeypatch.setattr(er, "translate_with_gemini", fake)
-    monkeypatch.setattr(er, "load_gemini_api_key", lambda: "k")
+    monkeypatch.setattr(gemini_translate, "translate_with_gemini", fake)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_key", lambda: "k")
     assert er.translate_templates(tl, tmp_path, tmp_path / "c.json", None, log=lambda s: None, model_kind="gemini",
                                   target_lang="de", source_lang="en") == 1
     assert seen == {"target": "de", "source": "en"} and '"Hallo"' in (tl / "script.rpy").read_text(encoding="utf-8")
@@ -676,7 +702,7 @@ def test_ollama_prompt_follows_target_language():
     from engine_common import OllamaTranslationEngine
     assert "Türkçe" in OllamaTranslationEngine()._system_prompt()
     prompt = OllamaTranslationEngine(target_lang="de")._system_prompt()
-    assert "German" in prompt and "§SEP§" in prompt
+    assert "German" in prompt and "Türkçe" not in prompt and "Turkish" not in prompt
 
 
 # ── Unreal IoStore ───────────────────────────────────────────────────────────
@@ -781,14 +807,14 @@ def test_workflows_are_valid_yaml():
     folder = SRC.parent / ".github" / "workflows"
     release = yaml.safe_load((folder / "release.yml").read_text(encoding="utf-8"))
     test = yaml.safe_load((folder / "test.yml").read_text(encoding="utf-8"))
-    assert release["permissions"] == {"contents": "write"} and test["jobs"]["test"]["runs-on"] == "windows-latest"
+    assert release["permissions"] == {"contents": "write"} and test["jobs"]["test"]["runs-on"] == "windows-2025"
     assert any("--check-tag" in step.get("run", "") for step in release["jobs"]["release"]["steps"])
 
 
 def test_folder_names_become_readable_titles(tmp_path):
-    assert app_modern.readable_folder_name(Path("C:/G/Demo.Oyun.3/game")) == "Demo Oyun 3"
-    assert app_modern.readable_folder_name(Path("C:/G/My_Cool.Game")) == "My Cool Game"
-    assert app_modern.readable_folder_name(Path("C:/G/Star Harbor")) == "Star Harbor"
+    assert game_detect.readable_folder_name(Path("C:/G/Demo.Oyun.3/game")) == "Demo Oyun 3"
+    assert game_detect.readable_folder_name(Path("C:/G/My_Cool.Game")) == "My Cool Game"
+    assert game_detect.readable_folder_name(Path("C:/G/Star Harbor")) == "Star Harbor"
 
 
 def test_folder_named_content_is_not_unreal(tmp_path):
@@ -877,7 +903,7 @@ def test_apply_update_uses_helper_not_batch_file(tmp_path, monkeypatch):
     import subprocess
     import updater
     bridge = make_bridge(tmp_path, monkeypatch)
-    monkeypatch.setattr(app_modern, "FROZEN", True)
+    monkeypatch.setattr(startup, "FROZEN", True)
     staged = tmp_path / "staged"
     staged.mkdir()
     (staged / Path(sys.executable).name).write_bytes(b"MZ")
@@ -911,7 +937,7 @@ def _fake_gemini(monkeypatch, behaviour):
 
     def urlopen(req, timeout):
         body = json.loads(req.data)
-        items = json.loads(body["contents"][0]["parts"][0]["text"].split("liste:\n", 1)[1])
+        items = list(json.loads(body["contents"][0]["parts"][0]["text"].split("(JSON):\n", 1)[1]).values())
         model = req.full_url.split("/models/")[1].split(":")[0]
         calls.append((model, len(items), timeout, body["generationConfig"]))
         outcome = behaviour(model, len(calls))
@@ -921,12 +947,12 @@ def _fake_gemini(monkeypatch, behaviour):
         reply = {"candidates": [{"content": {"parts": [{"text": json.dumps([f"TR {i}" for i in items])}]}}]}
         return Resp(json.dumps(reply).encode())
 
-    monkeypatch.setattr(er.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(er, "load_gemini_api_keys", lambda: ["k1", "k2"])
-    monkeypatch.setattr(er.time, "sleep", lambda s: None)
+    monkeypatch.setattr(gemini_translate.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_keys", lambda: ["k1", "k2"])
+    monkeypatch.setattr(gemini_translate.time, "sleep", lambda s: None)
     monkeypatch.setattr(providers, "gemini_model_order", lambda *a: ["gemini-2.5-flash-lite", "gemini-2.5-flash"])
     monkeypatch.setattr(providers, "note_gemini_success", lambda m: None)
-    monkeypatch.setattr(er, "_write_cache_file", lambda *a, **k: None)
+    monkeypatch.setattr(gemini_translate, "_write_cache_file", lambda *a, **k: None)
     return er, calls
 
 
@@ -934,9 +960,9 @@ def test_gemini_uses_long_timeout_small_batches_and_parallel_requests(tmp_path, 
     er, calls = _fake_gemini(monkeypatch, lambda model, n: "ok")
     cache, progress = {}, []
     lines = [f"line {i}" for i in range(200)]
-    er.translate_with_gemini(lines, cache, tmp_path / "c.json", "k1", log=lambda s: None,
+    gemini_translate.translate_with_gemini(lines, cache, tmp_path / "c.json", "k1", log=lambda s: None,
                              progress=lambda d, t: progress.append(d))
-    assert len(cache) == 200 and all(n <= er.GEMINI_BATCH for _m, n, _t, _c in calls)
+    assert len(cache) == 200 and all(n <= gemini_translate.GEMINI_BATCH for _m, n, _t, _c in calls)
     assert all(t >= 60 for _m, _n, t, _c in calls), "uzun parti erken kesilmemeli"
     assert progress[0] == 0 and progress[-1] == 200 and len(progress) >= 5, "ilerleme sık güncellenmeli"
 
@@ -946,16 +972,20 @@ def test_gemini_flash_runs_without_thinking(tmp_path, monkeypatch):
     er, calls = _fake_gemini(monkeypatch, lambda model, n: 429 if "lite" in model else "ok")
     chosen = type("C", (), {"gemini_model": "gemini-2.5-flash"})()
     monkeypatch.setattr(providers, "load_provider_config", lambda: chosen)   # kullanıcı Flash seçti
-    er.translate_with_gemini(["a", "b"], {}, tmp_path / "c.json", "k1", log=lambda s: None)
+    gemini_translate.translate_with_gemini(["a", "b"], {}, tmp_path / "c.json", "k1", log=lambda s: None)
     flash = [c for m, _n, _t, c in calls if m == "gemini-2.5-flash"]
     assert flash and flash[0]["thinkingConfig"] == {"thinkingBudget": 0}
+    from cloud_models import gemini_options
+    low = {"thinkingConfig": {"thinkingLevel": "low"}}
+    assert all(gemini_options(m) == low for m in ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-4-hydrogen", "gemini-flash-latest"))
+    assert not any(gemini_options(m) for m in ("gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemma-4-31b-it", "gemini-2.5-pro"))
 
 
 def test_gemini_daily_quota_stops_with_clear_error(tmp_path, monkeypatch):
     import user_errors
     er, calls = _fake_gemini(monkeypatch, lambda model, n: 4290)
-    with pytest.raises(er.GeminiQuotaExhausted) as raised:
-        er.translate_with_gemini([f"l{i}" for i in range(100)], {}, tmp_path / "c.json", "k1", log=lambda s: None)
+    with pytest.raises(gemini_translate.GeminiQuotaExhausted) as raised:
+        gemini_translate.translate_with_gemini([f"l{i}" for i in range(100)], {}, tmp_path / "c.json", "k1", log=lambda s: None)
     assert user_errors.describe_error(raised.value)["title"] == "API kotası doldu"
     assert len(calls) < 40, "kota dolunca sonsuz denemeye girmemeli"
 
@@ -984,16 +1014,16 @@ def _gemini_with_keys(monkeypatch, rejected):
             body = json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED",
                                          "message": "The Gemini API free tier is not available for this project."}})
             raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, io.BytesIO(body.encode()))
-        items = json.loads(json.loads(req.data)["contents"][0]["parts"][0]["text"].split("liste:\n", 1)[1])
+        items = list(json.loads(json.loads(req.data)["contents"][0]["parts"][0]["text"].split("(JSON):\n", 1)[1]).values())
         reply = {"candidates": [{"content": {"parts": [{"text": json.dumps([f"TR {i}" for i in items])}]}}]}
         return Resp(json.dumps(reply).encode())
 
-    monkeypatch.setattr(er.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(er, "load_gemini_api_keys", lambda: ["k1", "k2", "k3"])
-    monkeypatch.setattr(er.time, "sleep", lambda s: None)
+    monkeypatch.setattr(gemini_translate.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(gemini_translate, "load_gemini_api_keys", lambda: ["k1", "k2", "k3"])
+    monkeypatch.setattr(gemini_translate.time, "sleep", lambda s: None)
     monkeypatch.setattr(providers, "gemini_model_order", lambda *a: ["gemini-flash-lite-latest", "gemini-3.5-flash-lite"])
     monkeypatch.setattr(providers, "note_gemini_success", lambda m: None)
-    monkeypatch.setattr(er, "_write_cache_file", lambda *a, **k: None)
+    monkeypatch.setattr(gemini_translate, "_write_cache_file", lambda *a, **k: None)
     return er, used
 
 
@@ -1002,7 +1032,7 @@ def test_gemini_rejected_key_is_dropped_and_others_finish_its_work(tmp_path, mon
     Eskiden bu anahtarın işçileri her partiyi model × tur × satır satır bölerek ~8,5 dk'da çevirmeden geçiyordu."""
     er, used = _gemini_with_keys(monkeypatch, {"k2"})
     lines, cache, logs = [f"line {i}" for i in range(600)], {}, []
-    er.translate_with_gemini(lines, cache, tmp_path / "c.json", "k1", log=logs.append)
+    gemini_translate.translate_with_gemini(lines, cache, tmp_path / "c.json", "k1", log=logs.append)
     assert all(cache[l] == f"TR {l}" for l in lines), "hiçbir satır kaynak metinle kalmamalı"
     assert used.count("k2") <= 4, "reddedilen anahtar her işçide en çok bir kez denenir"
     assert sum("2. Gemini API anahtarı reddedildi" in l and "PERMISSION_DENIED" in l for l in logs) == 1
@@ -1020,13 +1050,13 @@ def test_gemini_stop_does_not_wait_for_a_slow_batch(tmp_path, monkeypatch):
         release.wait(5)                        # Gemini hiç yanıt vermiyor
         return io.BytesIO(b"{}")
 
-    monkeypatch.setattr(er.urllib.request, "urlopen", slow)
+    monkeypatch.setattr(gemini_translate.urllib.request, "urlopen", slow)
     cancel = threading.Event()
-    monkeypatch.setattr(er, "CANCEL", cancel)
+    monkeypatch.setattr(gemini_translate, "CANCEL", cancel)
     threading.Timer(0.2, cancel.set).start()
     started = time.perf_counter()
     with pytest.raises(TranslationCancelled):
-        er.translate_with_gemini([f"l{i}" for i in range(200)], {}, tmp_path / "c.json", "k1", log=lambda s: None)
+        gemini_translate.translate_with_gemini([f"l{i}" for i in range(200)], {}, tmp_path / "c.json", "k1", log=lambda s: None)
     release.set()
     assert time.perf_counter() - started < 1.5
 
@@ -1034,8 +1064,8 @@ def test_gemini_stop_does_not_wait_for_a_slow_batch(tmp_path, monkeypatch):
 def test_gemini_all_keys_rejected_stops_with_clear_error(tmp_path, monkeypatch):
     import user_errors
     er, used = _gemini_with_keys(monkeypatch, {"k1", "k2", "k3"})
-    with pytest.raises(er.GeminiKeyRejected) as raised:
-        er.translate_with_gemini([f"l{i}" for i in range(200)], {}, tmp_path / "c.json", "k1", log=lambda s: None)
+    with pytest.raises(gemini_translate.GeminiKeyRejected) as raised:
+        gemini_translate.translate_with_gemini([f"l{i}" for i in range(200)], {}, tmp_path / "c.json", "k1", log=lambda s: None)
     assert user_errors.describe_error(raised.value)["title"] == "API anahtarı kabul edilmedi"
     assert len(used) <= 12, "beklemek düzelmez: hemen durmalı"
 
@@ -1076,7 +1106,6 @@ def test_play_finds_the_game_executable(tmp_path, monkeypatch):
 
 
 def test_quality_pairs_fix_only_flagged_lines_with_valid_edits():
-    import engine_renpy as er
     sources = ["Open the gate.", "The storm came {b}fast{/b}.", "Good morning."]
     drafts = {"Open the gate.": "Open the gate.", "The storm came {b}fast{/b}.": "Fırtına {b}hızlı{/b} geldi.",
               "Good morning.": "Günaydın."}
@@ -1086,10 +1115,88 @@ def test_quality_pairs_fix_only_flagged_lines_with_valid_edits():
         seen["system"], seen["items"] = system, json.loads(user)
         return json.dumps([{"id": 0, "tr": "Kapıyı aç."}])
 
-    edits = er.quality_edit_pairs(sources, drafts, complete, target_lang="de", log=lambda s: None)
+    edits = renpy_quality.quality_edit_pairs(sources, drafts, complete, target_lang="de", log=lambda s: None)
     assert edits == {"Open the gate.": "Kapıyı aç."}
     assert [i["en"] for i in seen["items"]] == ["Open the gate."] and "German" in seen["system"]
-    assert er.quality_system("tr") == er.QUALITY_SYSTEM_TR
+    assert renpy_quality.quality_system("tr") == renpy_quality.QUALITY_SYSTEM_TR
+
+
+def test_short_untranslated_lines_accept_a_correct_edit():
+    for source, fixed in (("Quit", "Çıkış"), ("Return arms", "Silahları geri ver"), ("SFX", "Ses Efektleri"),
+                          ("I can see everything.", "Her şeyi görebiliyorum, can."), ("Hi, _ENEMY_!", "Selam, _ENEMY_!")):
+        assert renpy_quality.editor_candidate_valid(source, source, fixed, rewrite_ok=True), source
+        assert renpy_quality.editor_candidate_valid(source, source, fixed), source
+    assert not renpy_quality.editor_candidate_valid("Where are you going?", "Where are you going?", "Where are you going now?")
+    assert renpy_quality.english_residue_ratio("Her şeyi can kulağıyla dinle, not al.") == 0
+
+
+def test_quality_editor_only_picks_lines_that_look_wrong():
+
+    def picked(source, draft):
+        return renpy_quality.quality_entry_needs_edit(renpy_quality.QualityEntry(Path("."), 0, source, draft, "", [], ""))
+
+    for source, draft in (("huge", "kocaman"), ("On", "Açık"), ("Cestus", "Cestus"), ("Hya, ah, mmm…", "Hya, ah, mmm…"),
+                          ("隠れる", "Saklanarak düşmanların saldırısından kurtulur"), ("Kapı kilitli, sonra gel.", "Kapı kilitli, sonra gel."),
+                          ("I can see everything from up here.", "Buradan her şeyi görebiliyorum, can."), ("Emma-san!", "Emma-san!"),
+                          ("Ne aptalca bir bakış...", "Ne aptalca bir bakış..."), ("İleri adım at", "İleri adım at")):
+        assert not picked(source, draft), source
+    for source, draft in (("Quit", "Quit"), ("Save Game", "Save Game"), ("Healing Potion", "Healing Potion"), ("GAME OVER", "GAME OVER"),
+                          ("Open the gate.", "Open the gate."), ("設定を変更する", "設定を変更する"), ("strange noises", "strange noises"),
+                          ("The storm came in fast and nobody was ready.", "Fırtına."), ("Where are you?", "Where sen are you?")):
+        assert picked(source, draft), source
+
+
+def test_quality_pairs_ask_again_for_lines_without_an_answer():
+    sources = [f"Untranslated line number {i}" for i in range(20)]
+    sizes, report = [], {}
+
+    def complete(system, user):
+        items = json.loads(user)
+        sizes.append(len(items))
+        if any(i["en"].endswith(" 7") for i in items):
+            raise RuntimeError("blocked")                       # tek satır bütün paketi düşürüyor
+        return json.dumps([{"id": i["id"], "tr": "Where are you from then" if i["en"].endswith(" 3") else f"Satır {i['id']}"} for i in items])
+
+    edits = renpy_quality.quality_edit_pairs(sources, {s: s for s in sources}, complete, log=lambda s: None, report=report,
+                                  issues={s: "still untranslated" for s in sources})
+    assert sizes == [20, 5, 5, 5, 5] and len(edits) == 14
+    assert report == {"unanswered": 5, "rejected": 1, "unchanged": 0}
+
+    def dead(system, user):
+        sizes.append(0)
+        raise RuntimeError("HTTP 429")
+
+    sizes.clear()
+    renpy_quality.quality_edit_pairs(sources * 1, {s: s for s in sources}, dead, log=lambda s: None, issues={s: "x" for s in sources}, batch_size=8)
+    assert len(sizes) == 3 + 3, "kota dolduysa üç denemeden sonra ısrar edilmez"
+
+
+def test_quality_editor_does_not_send_the_same_line_twice():
+    from engine_common import TranslationCancelled
+    drafts, sent = {f"Untranslated line number {i}": f"Untranslated line number {i}" for i in range(6)}, []
+
+    def complete(system, user):
+        items = json.loads(user)
+        sent.extend(i["en"][-1] for i in items)
+        return json.dumps([{"id": i["id"], "tr": i["tr"] if i["en"][-1] in "24" else f"Satır {i['en'][-1]}"} for i in items])
+
+    settled = {}
+    edits = renpy_quality.quality_edit_pairs(list(drafts), drafts, complete, log=lambda s: None, settled=settled)
+    assert len(edits) == 4 and sent == list("012345") and set(settled) == set(drafts)
+    sent.clear()
+    assert not renpy_quality.quality_edit_pairs(list(drafts), {**drafts, **edits}, complete, log=lambda s: None, settled=settled) and not sent
+    renpy_quality.quality_edit_pairs(list(drafts), {**drafts, **edits, "Untranslated line number 2": "Where are you from then"},
+                          complete, log=lambda s: None, settled=settled)
+    assert sent == ["2"], "çevirisi sonradan değişen satır yeniden bakılır"
+
+    got = {}
+
+    def stop(done, total):
+        raise TranslationCancelled("durdu")
+
+    with pytest.raises(TranslationCancelled):
+        renpy_quality.quality_edit_pairs(list(drafts), drafts, complete, log=lambda s: None, progress=stop, batch_size=2, edits=got)
+    assert len(got) == 2, "durdurulunca gelen düzeltmeler kaybolmaz"
 
 
 def test_cjk_font_is_used_and_copied_for_renpy(tmp_path):
@@ -1167,13 +1274,13 @@ def test_renpy_estimate_counts_non_latin_original_and_packed_english(tmp_path):
     game.mkdir()
     russian = 'label start:\n    e "Привет, друг."\n    "Снаружи загремел гром."\n    voice "audio/v1.ogg"\n'
     _write_rpa(game / "scripts.rpa", {"script.rpy": russian.encode()})
-    only_russian = app_modern.estimate_renpy_text(game)
+    only_russian = game_detect.estimate_renpy_text(game)
     assert only_russian["unique"] == 2, "Latin dışı alfabe de diyalogdur, ses dosyası değildir"
     english = ('translate english start_1:\n    # e "Привет, друг."\n    e "Hello, friend."\n\n'
                'translate english start_2:\n    # "Снаружи загремел гром."\n    "Thunder rumbled outside."\n\n'
                'translate english strings:\n    old "Начать"\n    new "Start"\n')
     _write_rpa(game / "scripts.rpa", {"script.rpy": russian.encode(), "tl/english/script.rpy": english.encode()})
-    stats = app_modern.estimate_renpy_text(game)
+    stats = game_detect.estimate_renpy_text(game)
     assert stats["unique"] == 3
     assert stats["chars"] == len("Hello, friend.") + len("Thunder rumbled outside.") + len("Start")
 
@@ -1197,22 +1304,22 @@ def test_packed_english_reference_is_extracted_without_touching_game(tmp_path):
 
 def test_hidden_script_archive_keeps_its_assets(tmp_path):
     """DLC arşivi hem betik hem Live2D modeli içerir: gizlenince model kaybolmamalı (yoksa translate komutu çöker)."""
-    import engine_renpy
+    import rpa_archive
     game = tmp_path / "game"
     game.mkdir()
     model = b'{"Version": 3}' * 50
     _write_rpa(game / "dlc.rpa", {"DLC/live2d.rpy": b'image k = Live2D("DLC/k.model3.json")\n',
                                   "DLC/live2d.rpyc": b"compiled", "DLC/k.model3.json": model, "DLC/bg.png": b"PNG"})
-    _version, entries = engine_renpy.read_rpa_index(game / "dlc.rpa")
-    kept = engine_renpy.write_asset_archive(game / "dlc.rpa", entries, tmp_path / "assets.rpa")
+    _version, entries = rpa_archive.read_rpa_index(game / "dlc.rpa")
+    kept = rpa_archive.write_asset_archive(game / "dlc.rpa", entries, tmp_path / "assets.rpa")
     assert kept == 2
-    _version, index = engine_renpy.read_rpa_index(tmp_path / "assets.rpa")
+    _version, index = rpa_archive.read_rpa_index(tmp_path / "assets.rpa")
     assert sorted(index) == ["DLC/bg.png", "DLC/k.model3.json"], "betikler gizli kalmalı"
     target = tmp_path / "out.json"
-    engine_renpy.extract_entry(tmp_path / "assets.rpa", index["DLC/k.model3.json"], target)
+    rpa_archive.extract_entry(tmp_path / "assets.rpa", index["DLC/k.model3.json"], target)
     assert target.read_bytes() == model
     only_scripts = {k: v for k, v in entries.items() if k.endswith(".rpy")}
-    assert engine_renpy.write_asset_archive(game / "dlc.rpa", only_scripts, tmp_path / "none.rpa") == 0
+    assert rpa_archive.write_asset_archive(game / "dlc.rpa", only_scripts, tmp_path / "none.rpa") == 0
     assert not (tmp_path / "none.rpa").exists()
 
 
@@ -1240,22 +1347,21 @@ def test_turkish_font_patch_matches_original_engine(tmp_path):
 
 
 def test_gemini_uses_only_fast_models_like_original_engine():
-    import engine_renpy as er
     many = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite",
             "gemini-flash-latest", "gemini-3.7-flash", "gemini-pro-latest", "gemini-3.1-pro-preview", "gemma-4-31b-it"]
-    fast = er.fast_gemini_models(many)
+    fast = gemini_translate.fast_gemini_models(many)
     assert len(fast) <= 4 and all("lite" in m for m in fast), "hız sınırında yavaş pro/düşünen modele kaymamalı"
-    assert er.fast_gemini_models(many, "gemini-2.5-flash")[0] == "gemini-2.5-flash", "kullanıcının seçtiği model başta"
+    assert gemini_translate.fast_gemini_models(many, "gemini-2.5-flash")[0] == "gemini-2.5-flash", "kullanıcının seçtiği model başta"
 
 
 def test_gemini_blocked_line_is_isolated_without_trying_every_model(tmp_path, monkeypatch):
     """İçerik filtresine takılan tek satır 40'lık partiyi dakikalarca bekletmemeli (eskiden 21 model × 4 tur)."""
     import json as _json
     er, calls = _fake_gemini(monkeypatch, lambda model, n: "ok")
-    inner = er.urllib.request.urlopen
+    inner = gemini_translate.urllib.request.urlopen
 
     def urlopen(req, timeout):
-        items = _json.loads(_json.loads(req.data)["contents"][0]["parts"][0]["text"].split("liste:\n", 1)[1])
+        items = list(_json.loads(_json.loads(req.data)["contents"][0]["parts"][0]["text"].split("(JSON):\n", 1)[1]).values())
         if "BAD" in items:
             calls.append(("blocked", len(items), timeout, {}))
             reply = {"promptFeedback": {"blockReason": "PROHIBITED_CONTENT"}}
@@ -1263,12 +1369,12 @@ def test_gemini_blocked_line_is_isolated_without_trying_every_model(tmp_path, mo
                                   "__enter__": lambda self: self, "__exit__": lambda self, *a: False})()
         return inner(req, timeout)
 
-    monkeypatch.setattr(er.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(gemini_translate.urllib.request, "urlopen", urlopen)
     import translation_check
     failed = translation_check.Failed()
     lines = [f"line {i}" for i in range(39)] + ["BAD"]
     cache = {}
-    er.translate_with_gemini(lines, cache, tmp_path / "c.json", "k1", log=lambda s: None, failed_out=failed)
+    gemini_translate.translate_with_gemini(lines, cache, tmp_path / "c.json", "k1", log=lambda s: None, failed_out=failed)
     assert failed == {"BAD"} and cache["line 0"] == "TR line 0"
     assert failed.reasons == {"BAD": translation_check.BLOCKED} and translation_check.mostly_blocked(failed), \
         "neden uygulamaya taşınır: bildirim yeniden denemeyi önermez"
@@ -1279,11 +1385,11 @@ def _flaky_gemini(tmp_path, monkeypatch, fails_in_retry: bool, lines=None):
     """'flaky' satırı ilk turda hep geçersiz yanıt alır; yeniden deneme turunda düzelir (ya da düzelmez)."""
     import json as _json
     er, calls = _fake_gemini(monkeypatch, lambda model, n: "ok")
-    inner = er.urllib.request.urlopen
+    inner = gemini_translate.urllib.request.urlopen
     phase, logs = [1], []
 
     def urlopen(req, timeout):
-        items = _json.loads(_json.loads(req.data)["contents"][0]["parts"][0]["text"].split("liste:\n", 1)[1])
+        items = list(_json.loads(_json.loads(req.data)["contents"][0]["parts"][0]["text"].split("(JSON):\n", 1)[1]).values())
         if any(i.startswith("flaky") for i in items) and (phase[0] == 1 or fails_in_retry):
             return type("R", (), {"read": lambda self: b'{"candidates": []}',
                                   "__enter__": lambda self: self, "__exit__": lambda self, *a: False})()
@@ -1294,10 +1400,10 @@ def _flaky_gemini(tmp_path, monkeypatch, fails_in_retry: bool, lines=None):
         if "küçük partilerle" in line:
             phase[0] = 2
 
-    monkeypatch.setattr(er.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(gemini_translate.urllib.request, "urlopen", urlopen)
     cache, failed = {}, set()
     lines = lines or [f"line {i}" for i in range(9)] + ["flaky"]
-    er.translate_with_gemini(lines, cache, tmp_path / "c.json", "k1",
+    gemini_translate.translate_with_gemini(lines, cache, tmp_path / "c.json", "k1",
                              log=log, failed_out=failed)
     return cache, failed, logs
 
@@ -1328,7 +1434,7 @@ def test_renpy_turkish_survives_games_own_language_picker(tmp_path):
     er.enable_turkish(info, True, log=lambda s: None)
     script = info.support_file.read_text(encoding="utf-8")
     assert 'persistent._capri_language in (None, "Turkish") and preferences.language != "Turkish"' in script
-    assert "_renptr_turkish_version" not in script, "Türkçe tek seferlik değil, her açılışta korunmalı"
+    assert "_turkish_version" not in script, "Türkçe tek seferlik değil, her açılışta korunmalı"
     assert 'Language(None)]' in script, "İngilizce paketi yoksa oyunun orijinal diline döner"
     (game / "tl" / "english").mkdir(parents=True)
     (game / "tl" / "english" / "s.rpy").write_text('translate english strings:\n', encoding="utf-8")
@@ -1356,7 +1462,7 @@ def test_mascot_frames_lists_only_extra_frames_of_existing_poses(tmp_path, monke
 def test_gemini_network_failure_is_not_split_into_dozens_of_requests(tmp_path, monkeypatch):
     """Bağlantı kesintisinde parti bölünmez (eskiden 40 satır → 79 istek); satırlar sondaki küçük partili turda gelir."""
     er, calls = _fake_gemini(monkeypatch, lambda model, n: "ok")
-    inner = er.urllib.request.urlopen
+    inner = gemini_translate.urllib.request.urlopen
     phase, first_round = [1], []
 
     def urlopen(req, timeout):
@@ -1368,9 +1474,9 @@ def test_gemini_network_failure_is_not_split_into_dozens_of_requests(tmp_path, m
     def log(line):
         phase[0] = 2 if "küçük partilerle" in line else phase[0]
 
-    monkeypatch.setattr(er.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(gemini_translate.urllib.request, "urlopen", urlopen)
     cache, failed = {}, set()
     lines = [f"line {i}" for i in range(40)]
-    er.translate_with_gemini(lines, cache, tmp_path / "c.json", "k1", log=log, failed_out=failed)
-    assert len(first_round) <= 12 and not failed and cache["line 39"] == "TR line 39"
+    gemini_translate.translate_with_gemini(lines, cache, tmp_path / "c.json", "k1", log=log, failed_out=failed)
+    assert len(first_round) <= 4 and not failed and cache["line 39"] == "TR line 39"
     assert [n for _m, n, _t, _c in calls] == [8] * 5, "ikinci tur 8'lik partilerle"

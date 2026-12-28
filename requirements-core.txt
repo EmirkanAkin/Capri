@@ -1,19 +1,21 @@
-# Uygulama ve exe derlemesi (yerel modeller hariç)
-pywebview>=5.0
-requests
-Pillow
-rpycdec>=0.1.13
-UnityPy>=1.20.0
-pylocres>=0.2
-mss
-winrt-runtime
-winrt-Windows.Media.Ocr
-winrt-Windows.Graphics.Imaging
-winrt-Windows.Storage.Streams
-winrt-Windows.Globalization
-winrt-Windows.Foundation
-winrt-Windows.Foundation.Collections
+# -*- coding: utf-8 -*-
+# Uygulamanın doğrudan kullandığı kütüphaneler (yerel modeller hariç), denenmiş kesin sürümleriyle.
+# Sürüm değiştirince: pip install -r requirements-dev.txt → testler → python build_exe.py --lock
+pywebview==6.2.1
+requests==2.34.2
+Pillow==12.3.0
+rpycdec==0.2.0
+UnityPy==1.25.4
+pylocres==0.2
+mss==10.2.0
+winrt-runtime==4.1.0
+winrt-Windows.Media.Ocr==4!10.0.28000.2957
+winrt-Windows.Graphics.Imaging==4!10.0.28000.2957
+winrt-Windows.Storage.Streams==4!10.0.28000.2957
+winrt-Windows.Globalization==4!10.0.28000.2957
+winrt-Windows.Foundation==4!10.0.28000.2957
+winrt-Windows.Foundation.Collections==4!10.0.28000.2957
 # Şifreli RPG Maker arşivlerini hızlı açmak için exe'ye girer
-numpy
+numpy==2.4.6
 # Godot 4.3+ sıkıştırılmış betiklerini (.gdc) okumak için
-zstandard
+zstandard==0.25.0

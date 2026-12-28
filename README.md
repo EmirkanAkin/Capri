@@ -15,20 +15,34 @@
 </div>
 
 ## Neler yapar?
-- **Tek tıkla çeviri:** Oyununu sürükle; motor tanınır, dosyalar yedeklenir, çeviri oyuna yazılır.
-- **Oyun bozulmaz:** `{i}`, `[mc]`, `\C[3]`, `<color>` gibi kodlar korunur; fontta olmayan harfler için yedek font
-  eklenir; her değişiklik tek tıkla geri alınır.
-- **Bulut ya da internetsiz:** Gemini, OpenAI, Claude, DeepL ve 11 bulut motoru daha; ya da bilgisayarında çalışan
-  yerel modeller.
-- **Önce dene:** Büyük oyunlarda ilk 300 satırı (ya da yalnızca seçtiğin dosyaları) çevirip oyunda bak,
-  beğenirsen kaldığı yerden devam et. Karma motorda kısa menü satırları yerel modelle çevrilir, ücret düşer.
-- **Düzelt ve paylaş:** Editör sorunlu ve tutarsız satırları (sözlükteki adı kaybedenler dahil) işaretler, toplu
-  bul-değiştir yapar, başka modellerle karşılaştırır; kaydedilen değişiklikler adım adım geri alınır. Çevirini yama olarak, Capri'si olmayan arkadaşın için de tek zip olarak paylaşırsın; çeviri belleği
-  TMX olarak dışa aktarılır.
-- **Ekran çevirisi:** Dosyası çevrilemeyen oyunlarda ekrandaki yazıyı okur. Oyun penceresini seçersen yalnız o
-  okunur, altyazının yeri kendiliğinden bulunur, önizlemede düzeltilebilir ve oyun yeniden açılınca hatırlanır.
-- **Sade arayüz ve maskot:** Her şey tek bir sol menüde; koyu / açık tema, yazı boyutu ve klavyeyle tam kullanım.
-  Maskot Capri ilk açılışta ve her sayfada yol gösterir.
+**Çeviri**
+- **Tek tıkla:** Oyununu sürükle; motoru tanınır, dosyaları yedeklenir, çeviri oyuna yazılır.
+- **Bulut ya da internetsiz:** Gemini, OpenAI, Claude, DeepL ve 11 bulut motoru daha; ya da bilgisayarında çalışan yerel
+  modeller.
+- **Bağlamı görür:** Sohbet modellerine satırı kimin söylediği, komşu satırlar, karakterler ve oyuna özel terimler de
+  gider. Karakter ve terim önerileri sen onaylamadan kullanılmaz.
+- **Önce dene:** Büyük oyunlarda ilk 300 satırı ya da yalnızca seçtiğin dosyaları çevir, oyunda bak, beğenirsen kaldığı
+  yerden devam et.
+- **Ücreti düşürür:** Çevrilen satır yeniden gönderilmez; oyunun yeni sürümü başka klasörde olsa da eski çeviri kullanılır.
+  Gemini, OpenAI ve Claude'da acelesi olmayan çeviri yarı fiyatına yapılabilir.
+
+**Oyunun güvenliği**
+- **Kodlar korunur:** `{i}`, `[mc]`, `\C[3]`, `<color>` gibi kodlar bozulmaz; biçimi bozuk bir çeviri oyuna yazılmaz.
+- **Geri alınır:** Her değişiklik tek tıkla geri döner. Hazırlık yarıda kesilirse oyun Capri'de yeniden açılınca onarılır.
+- **Sonucu açıkça söyler:** Nelerin neden çevrilemediğini analizde gösterir; fontta olmayan harfler için yedek font önerir.
+
+**Düzeltme ve paylaşma**
+- **Editör:** Sorunlu satırları türüne göre ayırır, konuşanı ve komşu satırları gösterir. Satır onaylama, toplu
+  bul-değiştir, modelleri karşılaştırma ve adım adım geri alma vardır.
+- **Paylaşım:** Çevirini yama olarak ya da Capri'si olmayanlar için tek zip olarak ver; çeviri belleğini TMX olarak dışa aktar.
+
+**Ekran çevirisi**
+- Dosyası çevrilemeyen oyunlarda ekrandaki yazıyı okur. Akan yazının bitmesini bekler; çeviriyi istersen özgün yazının
+  üstünde gösterir.
+- Birden çok alan izleyebilir ve alanları oyun başına hatırlar. İsteğe bağlı PP-OCR (47 MB) yazıyı daha doğru okur ve
+  bilgisayarında çalışır.
+
+Arayüz dokuz dilde kullanılabilir; koyu ve açık teması, yazı boyutu ayarı ve tam klavye desteği vardır.
 
 ## İndir
 1. **[Capri-win64.zip](https://github.com/EmirkanAkin/Capri-Ceviri-Araci/releases/latest/download/Capri-win64.zip)**
@@ -38,18 +52,30 @@
 3. Oyununu Stüdyo'ya sürükle ve **Çeviriyi başlat**'a bas.
 
 Güncellemeler uygulamanın içinden gelir. Capri henüz kod imzalı değil; SmartScreen uyarısında
-**Ek bilgi → Yine de çalıştır** de.
+**Ek bilgi → Yine de çalıştır** de ([kod imzalama politikası](docs/KOD_IMZALAMA.md)).
+
+### Kaldırma
+1. Oyunların eski hâline dönsün istiyorsan önce **Yedekler**'den geri yükle. Yedekler oyunların kendi klasöründe durur;
+   çeviri kalsın istiyorsan bu adımı atla.
+2. API anahtarı kaydettiysen **Çeviri motorları**'ndan sil. Anahtarlar Capri klasöründe değil, Windows'un Kimlik
+   Bilgisi Yöneticisi'nde durur.
+3. Capri'yi kapatıp klasörünü sil. Ayarlar, çeviri belleği ve indirilen modeller de bu klasördedir.
 
 ## Desteklenen oyunlar
+Hedef dil Türkçe, İngilizce ya da 15 dilden biri olabilir. Kaynak dil metinden kendiliğinden algılanır.
+
 | Motor | Ne çevrilir |
 | --- | --- |
 | **Ren'Py** | `.rpy`, `.rpyc`, `.rpa`; Türkçe font yaması, derleme denetimi |
-| **Unity** | Metin dosyaları, Unity Localization, I2, Utage, Naninovel; gerekirse BepInEx ile anlık çeviri |
+| **Unity** | Metin dosyaları (JSON, CSV, XML dahil), Unity Localization, I2, Utage, Naninovel; gerekirse BepInEx ile anlık çeviri |
 | **Unreal Engine 4/5** | `.locres` (`.pak` ve IoStore içinde de) |
 | **RPG Maker MV / MZ / XP / VX / VX Ace** | Diyaloglar, seçenekler, veritabanı, eklenti metinleri, şifreli arşivler |
-| **Godot 3 / 4** | Çeviri tabloları, sahne ve betik metinleri |
+| **RPG Maker 2000 / 2003** | Diyaloglar, seçenekler, veritabanı |
+| **Godot 3 / 4** | Çeviri tabloları, sahne ve betik metinleri, kaynak ve diyalog dosyaları (Dialogic, Dialogue Manager, Ink) |
 | **TyranoScript · KiriKiri · WOLF RPG** | Senaryolar, seçenekler, veritabanı, şifreli arşivler |
 | **Diğer** | JSON dil dosyaları, `.srt / .vtt / .ass` altyazılar |
+
+Dil dosyası olmayan Unreal oyunları gibi dosyası çevrilemeyen oyunlarda Capri bunu söyler ve ekran çevirisini önerir.
 
 ## Görünüm
 | Editör | Çeviri motorları |
@@ -74,15 +100,16 @@ açabilirsin.
 - Oyun dosyaları değişmeden önce yedeklenir; Yedekler'den tek tıkla orijinale dönülür.
 - Metinler yalnızca seçtiğin motora gider; yerel modellerde bilgisayarından çıkmaz. Capri kullanım verisi toplamaz
   ([gizlilik](PRIVACY.md)).
+- API anahtarları Windows'un Kimlik Bilgisi Yöneticisi'nde durur; arayüzde ve günlükte yalnızca maskeli görünür.
 - Ek araçlar (BepInEx, yerel model ortamı, yedek font…) yalnızca gerektiğinde, onayınla ve resmî kaynaklarından iner.
 
 ## Geliştirme
 ```bash
 git clone https://github.com/EmirkanAkin/Capri-Ceviri-Araci.git
 cd Capri-Ceviri-Araci
-pip install -r requirements.txt     # Python 3.11
+pip install --require-hashes -r requirements-lock.txt   # Python 3.11, denenmiş kesin sürümler
 pythonw Capri.pyw                   # kaynak koddan çalıştır
-python -m pytest -m "not slow"      # testler
+python -m pytest -m "not slow"      # testler ve kod denetimi
 python build_exe.py --zip           # dist/Capri-win64.zip
 ```
 Kodun haritası: [docs/KOD_YAPISI.md](docs/KOD_YAPISI.md) · Yol haritası: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md)

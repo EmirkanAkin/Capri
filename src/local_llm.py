@@ -12,7 +12,6 @@ Dahili yerel çeviri modelleri: Ollama kurmadan, llama.cpp'nin taşınabilir sun
 from __future__ import annotations
 
 import ctypes
-import hashlib
 import json
 import os
 import re
@@ -26,6 +25,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+import download
 from paths import APP_DIR
 
 LLAMA_VERSION = "b12426"
@@ -43,14 +43,16 @@ _HF = "https://huggingface.co/{repo}/resolve/{rev}/{file}"
 # Kalite: Capri'nin kendi testi (WMT24++ İngilizce → 14 dil chrF++, Türkçe 60 cümle; 24 oyun satırında etiket
 # koruma; açgözlü çözüm, llama.cpp b12426 Vulkan, RTX 5070 12 GB). Dosyalar sabit sürüm ve SHA-256 ile doğrulanır.
 CATALOG: List[Dict[str, Any]] = [
-    {"id": "hymt2-1.8b", "label": "Hy-MT2 1.8B", "family": "hymt", "tier": "light", "repo": "tencent/Hy-MT2-1.8B-GGUF", "rev": "a0c709d9fac510f2c807aa3af52872340dc37a4a", "file": "Hy-MT2-1.8B-Q4_K_M.gguf", "size": 1133080448, "sha256": "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699", "vram_gb": 2, "ram_gb": 4, "license": "Apache-2.0", "use": "En küçük model (1,1 GB) ve ekran kartıyla en hızlısı. Belleği az, ekran kartsız bilgisayarlarda da akıcı çalışır; kalitesi grubunun altında ama ekran çevirisi ve hızlı ön çeviri için ideal.", "short": "En küçük ve en hızlı model", "speed": "RTX 5070 ile ~3,5 cümle/sn, ekran kartsız ~0,6 cümle/sn", "rate": 3.47, "quality": {"tr": 50.3, "avg": 46.7, "tags": 1.0}},
-    {"id": "gemma4-e2b", "label": "Gemma 4 E2B", "family": "gemma4", "tier": "light", "repo": "google/gemma-4-E2B-it-qat-q4_0-gguf", "rev": "675cff42a74c774d6cb76f76d8eacb49b48c9b93", "file": "gemma-4-E2B_q4_0-it.gguf", "size": 3349516256, "sha256": "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634", "vram_gb": 4, "ram_gb": 6, "license": "Apache-2.0", "use": "Google'ın küçük genel modeli. Boyutuna göre doğal Türkçe yazar, oyun etiketlerini hiç bozmadı; Avrupa dillerinde bu grubun en iyisi. Kalite editörü olarak da kullanılabilir.", "short": "Zayıf bilgisayarlarda doğal ve akıcı Türkçe", "speed": "RTX 5070 ile ~2,0 cümle/sn, ekran kartsız ~0,7 cümle/sn", "rate": 1.96, "quality": {"tr": 52.91, "avg": 49.2, "tags": 1.0}},
-    {"id": "milmmt-4b", "label": "MiLMMT-46 4B", "family": "milmmt", "tier": "light", "repo": "mradermacher/MiLMMT-46-4B-v1.0-GGUF", "rev": "3d05b58ace3d89a89af0574cdc49c84567f33969", "file": "MiLMMT-46-4B-v1.0.Q4_K_M.gguf", "size": 2489893152, "sha256": "25424cbb5423afaa22b1b53bfb3d8aa116cfd84b5f8dcfa82363bfb3c4221ddf", "vram_gb": 4, "ram_gb": 8, "license": "Gemma", "use": "46 dile özel çeviri modeli. Hafif grupta en iyi Türkçe puanı ve etiketleri hiç bozmadı; kısa satırlarda çok hızlı olduğu için ekran çevirisinde de varsayılan.", "short": "Hızlı ve isabetli; ekran çevirisi için de ideal", "speed": "RTX 5070 ile ~2,4 cümle/sn, ekran kartsız ~0,4 cümle/sn", "rate": 2.42, "quality": {"tr": 53.43, "avg": 46.9, "tags": 1.0}},
+    {"id": "hymt3-1.8b", "label": "Hy-MT3 1.8B", "family": "hymt", "tier": "light", "repo": "tencent/Hy-MT3-1.8B-GGUF", "rev": "02969629feae5b30a9c084179517a5de188f8862", "file": "Hy-MT3-1.8B-Q4_K_M.gguf", "size": 1348432160, "sha256": "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942", "vram_gb": 3, "ram_gb": 4, "license": "Apache-2.0", "rate": 3.77, "speed": "RTX 5070 ile ~3,8 cümle/sn, ekran kartsız ~0,6 cümle/sn", "short": "Küçük, çok hızlı ve bu grubun en iyi Türkçesi", "use": "Tencent'in yeni küçük çeviri modeli (1,3 GB). Hafif grupta en iyi Türkçe puanını aldı, oyun etiketlerini hiç bozmadı ve ekran kartıyla çok hızlı; kuruluysa ekran çevirisinde de o kullanılır.", "quality": {"tr": 54.29, "avg": 49.8, "tags": 1.0}},
+    {"id": "hymt2-1.8b", "newer": "hymt3-1.8b", "label": "Hy-MT2 1.8B", "family": "hymt", "tier": "light", "repo": "tencent/Hy-MT2-1.8B-GGUF", "rev": "a0c709d9fac510f2c807aa3af52872340dc37a4a", "file": "Hy-MT2-1.8B-Q4_K_M.gguf", "size": 1133080448, "sha256": "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699", "vram_gb": 2, "ram_gb": 4, "license": "Apache-2.0", "use": "Tencent'in önceki küçük çeviri modeli (1,1 GB). Çalışmaya devam eder, ama yenisi Hy-MT3 1.8B aynı hızda belirgin biçimde daha iyi çeviriyor.", "short": "Önceki küçük model; Hy-MT3 1.8B daha iyi", "speed": "RTX 5070 ile ~3,5 cümle/sn, ekran kartsız ~0,6 cümle/sn", "rate": 3.47, "quality": {"tr": 50.3, "avg": 46.7, "tags": 1.0}},
+    {"id": "gemma4-e2b", "label": "Gemma 4 E2B", "family": "gemma4", "tier": "light", "repo": "google/gemma-4-E2B-it-qat-q4_0-gguf", "rev": "675cff42a74c774d6cb76f76d8eacb49b48c9b93", "file": "gemma-4-E2B_q4_0-it.gguf", "size": 3349516256, "sha256": "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634", "vram_gb": 4, "ram_gb": 6, "license": "Apache-2.0", "use": "Google'ın küçük genel modeli. Boyutuna göre doğal Türkçe yazar, oyun etiketlerini hiç bozmadı; Avrupa dillerinde de güçlü. Kalite editörü olarak da kullanılabilir.", "short": "Zayıf bilgisayarlarda doğal ve akıcı Türkçe", "speed": "RTX 5070 ile ~2,0 cümle/sn, ekran kartsız ~0,7 cümle/sn", "rate": 1.96, "quality": {"tr": 52.91, "avg": 49.2, "tags": 1.0}},
+    {"id": "milmmt-4b", "label": "MiLMMT-46 4B", "family": "milmmt", "tier": "light", "repo": "mradermacher/MiLMMT-46-4B-v1.0-GGUF", "rev": "3d05b58ace3d89a89af0574cdc49c84567f33969", "file": "MiLMMT-46-4B-v1.0.Q4_K_M.gguf", "size": 2489893152, "sha256": "25424cbb5423afaa22b1b53bfb3d8aa116cfd84b5f8dcfa82363bfb3c4221ddf", "vram_gb": 4, "ram_gb": 8, "license": "Gemma", "use": "46 dile özel çeviri modeli. Etiketleri hiç bozmadı ve kısa satırlarda çok hızlı olduğu için ekran çevirisine de uygun; Türkçe puanı Hy-MT3 1.8B'nin biraz altında.", "short": "Hızlı ve isabetli; ekran çevirisi için de ideal", "speed": "RTX 5070 ile ~2,4 cümle/sn, ekran kartsız ~0,4 cümle/sn", "rate": 2.42, "quality": {"tr": 53.43, "avg": 46.9, "tags": 1.0}},
     {"id": "translategemma-4b", "label": "TranslateGemma 4B", "family": "translategemma", "tier": "light", "repo": "mradermacher/translategemma-4b-it-GGUF", "rev": "d37868f759d2f817a43d28dd80cf9f982ffa62fd", "file": "translategemma-4b-it.Q4_K_M.gguf", "size": 2489909760, "sha256": "81200d03e843d2ec1ece6eeafe7d13cb6e5211e1fcd336ade55790b683a08330", "vram_gb": 4, "ram_gb": 8, "license": "Gemma", "use": "Google'ın ilk çeviri modeli. Testte zaman zaman metne olmayan şeyler ekledi ve sayıları değiştirdi; bu gruptaki diğer modeller daha iyi sonuç verdi.", "short": "Eski model; bu gruptaki diğerleri daha iyi", "speed": "RTX 5070 ile ~2,3 cümle/sn, ekran kartsız ~0,3 cümle/sn", "rate": 2.31, "quality": {"tr": 45.83, "avg": 44.9, "tags": 0.958}},
-    {"id": "hymt2-7b", "label": "Hy-MT2 7B", "family": "hymt", "tier": "medium", "repo": "tencent/Hy-MT2-7B-GGUF", "rev": "ab8472660ac61fac25f1af43fac2599d52a8a775", "file": "Hy-MT2-7B-Q4_K_M.gguf", "size": 4624648896, "sha256": "9f96256500f3fc1ab4d64336b58f52a949a95ad7516b0c229476eef782f9f77b", "vram_gb": 6, "ram_gb": 10, "license": "Apache-2.0", "use": "Tencent'in çeviri modeli. Testteki en iyi Türkçe puanlarından biri: anlama sadık, temiz ve doğal cümleler. 6 GB ekran kartında hızlı; çoğu kişi için en iyi seçim.", "short": "Anlama sadık, temiz Türkçe; çoğu kişi için en iyisi", "speed": "RTX 5070 ile ~1,3 cümle/sn, ekran kartsız ~0,2 cümle/sn", "rate": 1.33, "quality": {"tr": 55.68, "avg": 50.8, "tags": 1.0}},
+    {"id": "hymt3-7b", "label": "Hy-MT3 7B", "family": "hymt", "tier": "medium", "repo": "tencent/Hy-MT3-7B-GGUF", "rev": "4447cb3fa166b0a9b7219fe942a7fa979ac46423", "file": "Hy-MT3-7B-Q4_K_M.gguf", "size": 5145531232, "sha256": "e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9", "vram_gb": 8, "ram_gb": 10, "license": "Apache-2.0", "rate": 1.26, "speed": "RTX 5070 ile ~1,3 cümle/sn, ekran kartsız ~0,15 cümle/sn", "short": "Testin en iyi Türkçesi; 8 GB ve üstü ekran kartları için", "use": "Tencent'in yeni çeviri modeli. Testteki yerel modeller içinde en yüksek Türkçe puanını ve en yüksek 14 dil ortalamasını aldı, oyun etiketlerini hiç bozmadı. 8 GB ve üstü ekran kartında hızlı; daha küçük kartta kısmen işlemciye taşar ve yavaşlar.", "quality": {"tr": 57.31, "avg": 52.8, "tags": 1.0}},
+    {"id": "hymt2-7b", "label": "Hy-MT2 7B", "family": "hymt", "tier": "medium", "repo": "tencent/Hy-MT2-7B-GGUF", "rev": "ab8472660ac61fac25f1af43fac2599d52a8a775", "file": "Hy-MT2-7B-Q4_K_M.gguf", "size": 4624648896, "sha256": "9f96256500f3fc1ab4d64336b58f52a949a95ad7516b0c229476eef782f9f77b", "vram_gb": 6, "ram_gb": 10, "license": "Apache-2.0", "use": "Tencent'in önceki çeviri modeli: anlama sadık, temiz ve doğal cümleler. 6 GB ekran kartları için en iyi seçim; 8 GB ve üstünde Hy-MT3 7B daha iyi.", "short": "Anlama sadık, temiz Türkçe; 6 GB kartlar için en iyisi", "speed": "RTX 5070 ile ~1,3 cümle/sn, ekran kartsız ~0,2 cümle/sn", "rate": 1.33, "quality": {"tr": 55.68, "avg": 50.8, "tags": 1.0}},
     {"id": "gemma4-e4b", "label": "Gemma 4 E4B", "family": "gemma4", "tier": "medium", "repo": "google/gemma-4-E4B-it-qat-q4_0-gguf", "rev": "4b4a2c1d584be7264f87aac328a1bc739ce81b6c", "file": "gemma-4-E4B_q4_0-it.gguf", "size": 5154941280, "sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee", "vram_gb": 6, "ram_gb": 10, "license": "Apache-2.0", "use": "Google'ın orta boy genel modeli. Konuşma diline yakın, akıcı Türkçe; diyalog ağırlıklı oyunlar için iyi, etiketleri hiç bozmadı. Kalite editörü olarak da kullanılabilir.", "short": "Akıcı, konuşma diline yakın Türkçe", "speed": "RTX 5070 ile ~2,1 cümle/sn, ekran kartsız ~0,3 cümle/sn", "rate": 2.14, "quality": {"tr": 54.65, "avg": 49.9, "tags": 1.0}},
     {"id": "gemma4-12b", "label": "Gemma 4 12B", "family": "gemma4", "tier": "heavy", "repo": "google/gemma-4-12B-it-qat-q4_0-gguf", "rev": "29d097773436b69ff9feafd636ab4cf873786537", "file": "gemma-4-12b-it-qat-q4_0.gguf", "size": 6975879296, "sha256": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b", "vram_gb": 9, "ram_gb": 16, "license": "Apache-2.0", "use": "Google'ın 12B genel modeli. Avrupa dillerinde güçlü ve etiketleri hiç bozmadı, ama Türkçede seyrek de olsa bozuk kelime üretti; Türkçe için 26B ya da MiLMMT 12B daha iyi.", "short": "Avrupa dillerinde güçlü, Türkçede ara sıra hata", "speed": "RTX 5070 ile ~1,1 cümle/sn", "rate": 1.08, "quality": {"tr": 54.51, "avg": 51.3, "tags": 1.0}},
-    {"id": "milmmt-12b", "label": "MiLMMT-46 12B", "family": "milmmt", "tier": "heavy", "repo": "mradermacher/MiLMMT-46-12B-v1.0-GGUF", "rev": "67b6e43ad31a3aad46bafc4f899a9c0d5eec898d", "file": "MiLMMT-46-12B-v1.0.Q4_K_M.gguf", "size": 7300777440, "sha256": "8c2d878d8daf8722faf1a42eef02ce046411ede17bf3115fb8b2cce491d5fb03", "vram_gb": 10, "ram_gb": 16, "license": "Gemma", "use": "46 dile özel büyük çeviri modeli. Testte en yüksek Türkçe puanlarından birini aldı ve oyun etiketlerini hiç bozmadı; 10-12 GB ekran kartında hikâye ağırlıklı oyunlar için çok iyi.", "short": "En yüksek Türkçe puanı, etiketlere çok sadık", "speed": "RTX 5070 ile ~1,0 cümle/sn", "rate": 1.02, "quality": {"tr": 56.35, "avg": 48.3, "tags": 1.0}},
+    {"id": "milmmt-12b", "label": "MiLMMT-46 12B", "family": "milmmt", "tier": "heavy", "repo": "mradermacher/MiLMMT-46-12B-v1.0-GGUF", "rev": "67b6e43ad31a3aad46bafc4f899a9c0d5eec898d", "file": "MiLMMT-46-12B-v1.0.Q4_K_M.gguf", "size": 7300777440, "sha256": "8c2d878d8daf8722faf1a42eef02ce046411ede17bf3115fb8b2cce491d5fb03", "vram_gb": 10, "ram_gb": 16, "license": "Gemma", "use": "46 dile özel büyük çeviri modeli. Testte en yüksek Türkçe puanlarından birini aldı ve oyun etiketlerini hiç bozmadı; 10-12 GB ekran kartında hikâye ağırlıklı oyunlar için çok iyi.", "short": "Yüksek Türkçe puanı, etiketlere çok sadık", "speed": "RTX 5070 ile ~1,0 cümle/sn", "rate": 1.02, "quality": {"tr": 56.35, "avg": 48.3, "tags": 1.0}},
     {"id": "translategemma-12b", "label": "TranslateGemma 12B", "family": "translategemma", "tier": "heavy", "repo": "mradermacher/translategemma-12b-it-GGUF", "rev": "41d7c8aa650b26791225ad9d0597e674e680da96", "file": "translategemma-12b-it.Q4_K_M.gguf", "size": 7300794112, "sha256": "b7aac4b4be7ab0c49b6556c29c4467e74313df7f1e95d9f9676bb2adf0afa528", "vram_gb": 10, "ram_gb": 16, "license": "Gemma", "use": "Google'ın çeviri modeli. Güvenilir ve resmî bir dil kullanır ama Türkçe puanı aynı boydaki modellerin gerisinde kaldı; çok dilli oyunlarda dengeli.", "short": "Resmî dil; Türkçede diğerlerinin gerisinde", "speed": "RTX 5070 ile ~0,9 cümle/sn", "rate": 0.94, "quality": {"tr": 50.06, "avg": 48.4, "tags": 0.958}},
     {"id": "gemma4-26b-a4b", "label": "Gemma 4 26B-A4B", "family": "gemma4", "tier": "heavy", "repo": "google/gemma-4-26B-A4B-it-qat-q4_0-gguf", "rev": "d1c082be9cf3c8a514acf63b8761f4b41935842e", "file": "gemma-4-26B_q4_0-it.gguf", "size": 14439363584, "sha256": "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d", "vram_gb": 16, "ram_gb": 24, "license": "Apache-2.0", "use": "Google'ın büyük genel modeli (uzmanlar karışımı: her kelimede yalnızca 4B çalışır). Ağır grupta en doğal ve akıcı Türkçe, etiketleri hiç bozmadı; 12 GB kartta kısmen işlemciye taşar ama hızlı kalır. Kalite editörü olarak da en iyi yerel seçenek.", "short": "En doğal Türkçe; kalite editörü olarak da en iyisi", "speed": "RTX 5070 ile ~0,5 cümle/sn", "rate": 0.49, "quality": {"tr": 55.88, "avg": 51.7, "tags": 1.0}},
     {"id": "hymt2-30b-a3b", "label": "Hy-MT2 30B-A3B", "family": "hymt", "tier": "heavy", "repo": "tencent/Hy-MT2-30B-A3B-GGUF", "rev": "fd3dcbb6b31e9e03923ef4f9f42500f74c3851c3", "file": "Hy-MT2-30B-A3B-Q4_K_M.gguf", "size": 18236702880, "sha256": "bb44b11bb0f7cd3d1321645b41e911cd3de2e473731227fc6bf37aa18b543f88", "vram_gb": 20, "ram_gb": 32, "license": "Apache-2.0", "use": "Tencent'in en büyük çeviri modeli. Kalitesi çok iyi ama testte 7B kardeşini geçemedi ve 18 GB yer kaplar; 16 GB+ ekran kartı ve 32 GB RAM'li bilgisayarlar için.", "short": "Çok iyi ama büyük ve yavaş", "speed": "RTX 5070 ile ~0,2 cümle/sn", "rate": 0.25, "quality": {"tr": 54.36, "avg": 50.7, "tags": 1.0}},
@@ -132,13 +134,17 @@ def ordered() -> List[Dict[str, Any]]:
 
 
 def recommend(vram_gb: Optional[float], nvidia: bool = False) -> Dict[str, str]:
-    """Ekran kartına göre önerilen model: belleğe tamamen sığan en iyi model. 10 GB+ kartta ağır grubun, 6 GB+ kartta
-    orta grubun, daha küçük kartta ya da kartsız bilgisayarda hafif grubun en iyisi."""
+    """Ekran kartına göre önerilen model: belleğe tamamen sığanların en yüksek puanlısı (büyük model her zaman daha iyi
+    değil: ölçümde 7B'lik Hy-MT3 ağır grubu geçti). Kart yoksa ya da çok küçükse hafif grubun en iyisi."""
     vram = vram_gb or 0
-    tier = "heavy" if vram >= 10 else "medium" if vram >= 6 else "light"
-    pool = [m for m in ordered() if m["tier"] == tier and (vram == 0 or m["vram_gb"] <= vram)] or \
-        [m for m in ordered() if m["tier"] == "light"]
-    return {"model": pool[0]["id"], "runtime": DEFAULT_RUNTIME}
+    current = [m for m in CATALOG if "newer" not in m]
+    pool = [m for m in current if m["vram_gb"] <= vram] or [m for m in current if m["tier"] == "light"]
+    return {"model": max(pool, key=score)["id"], "runtime": DEFAULT_RUNTIME}
+
+
+def offered(spec: Dict[str, Any]) -> bool:
+    """Yenisi çıkan model ("newer") listede yalnızca indirilmişse durur: silinebilsin, ama yeni indiren çıkmasın."""
+    return "newer" not in spec or model_installed(spec["id"])
 
 
 def status(vram_gb: Optional[float] = None, nvidia: bool = False,
@@ -146,7 +152,7 @@ def status(vram_gb: Optional[float] = None, nvidia: bool = False,
     """classic_ready: OPUS-MT / NLLB kurulu mu (verilirse kitaplığa sıralı olarak eklenirler)."""
     rec = recommend(vram_gb, nvidia)
     models, rank = [], {}
-    pool = CATALOG + ([m for m in CLASSIC if m["id"] in classic_ready] if classic_ready is not None else [])
+    pool = [m for m in CATALOG if offered(m)] + ([m for m in CLASSIC if m["id"] in classic_ready] if classic_ready is not None else [])
     for m in sorted(pool, key=lambda m: (TIERS.index(m["tier"]), -score(m))):
         rank[m["tier"]] = rank.get(m["tier"], 0) + 1
         classic = m["family"] == "classic"
@@ -164,41 +170,7 @@ def status(vram_gb: Optional[float] = None, nvidia: bool = False,
 
 
 # ── İndirme ──────────────────────────────────────────────────────────────────
-class DownloadCancelled(Exception):
-    pass
-
-
-def _download(url: str, target: Path, size: int, sha256: str, progress: Optional[Callable[[int, int], None]],
-              cancel: Optional[threading.Event], opener=urllib.request.urlopen) -> None:
-    """Parça dosyaya indirir, boyut ve SHA-256 tutarsa yerine koyar; tutmazsa siler ve hata verir."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    part = target.with_name(target.name + ".part")
-    digest, done = hashlib.sha256(), 0
-    request = urllib.request.Request(url, headers={"User-Agent": "Capri"})
-    try:
-        with opener(request, timeout=60) as response, open(part, "wb") as handle:
-            while True:
-                if cancel is not None and cancel.is_set():
-                    raise DownloadCancelled()
-                chunk = response.read(1 << 20)
-                if not chunk:
-                    break
-                handle.write(chunk)
-                digest.update(chunk)
-                done += len(chunk)
-                if done > size:
-                    raise ValueError("Beklenenden büyük dosya")
-                if progress:
-                    progress(done, size)
-        if done != size or digest.hexdigest() != sha256:
-            raise ValueError(f"{target.name} doğrulanamadı (boyut ya da SHA-256 tutmuyor); dosya silindi.")
-        part.replace(target)
-    finally:
-        if part.exists():
-            part.unlink()
-
-
-def install_runtime(flavor: str, progress=None, cancel=None, log=print, opener=urllib.request.urlopen) -> Path:
+def install_runtime(flavor: str, progress=None, cancel=None, log=print, opener=None) -> Path:
     spec = RUNTIMES[flavor]
     total = sum(f["size"] for f in spec["files"])
     staging = tools_dir() / f".{LLAMA_VERSION}-{flavor}.tmp"
@@ -208,8 +180,8 @@ def install_runtime(flavor: str, progress=None, cancel=None, log=print, opener=u
     try:
         for item in spec["files"]:
             archive = staging / item["name"]
-            _download(_GH + item["name"], archive, item["size"], item["sha256"],
-                      (lambda d, t, b=base: progress(b + d, total)) if progress else None, cancel, opener)
+            download.fetch(_GH + item["name"], archive, item["sha256"], item["size"], cancel=cancel, opener=opener,
+                           progress=(lambda d, t, b=base: progress(b + d, total)) if progress else None)
             with zipfile.ZipFile(archive) as zf:
                 for member in zf.infolist():
                     name = Path(member.filename)
@@ -229,10 +201,10 @@ def install_runtime(flavor: str, progress=None, cancel=None, log=print, opener=u
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def install_model(model_id: str, progress=None, cancel=None, log=print, opener=urllib.request.urlopen) -> Path:
+def install_model(model_id: str, progress=None, cancel=None, log=print, opener=None) -> Path:
     spec = BY_ID[model_id]
     target = model_path(model_id)
-    _download(_HF.format(**spec), target, spec["size"], spec["sha256"], progress, cancel, opener)
+    download.fetch(_HF.format(**spec), target, spec["sha256"], spec["size"], progress=progress, cancel=cancel, opener=opener)
     log(f"{spec['label']} indirildi ve doğrulandı: {target}")
     return target
 
@@ -385,7 +357,7 @@ class LlamaServer:
 
     def chat(self, model_id: str, content: str, temperature: float, n_predict: int, timeout: float,
              log: Callable[[str], None] = print, **extra: Any) -> str:
-        """Modelin kendi sohbet şablonuyla tek mesaj (Hy-MT2, Gemma 4)."""
+        """Modelin kendi sohbet şablonuyla tek mesaj (Hy-MT, Gemma 4)."""
         url = self.ensure(model_id, log)
         body = json.dumps({"messages": [{"role": "user", "content": content}], "temperature": temperature,
                            "max_tokens": n_predict, "cache_prompt": True, **extra}).encode("utf-8")
@@ -426,7 +398,7 @@ def translate_one(model_id: str, text: str, source: str, target: str, temperatur
     spec = BY_ID[model_id]
     budget = max(64, min(4096, int(len(text) * 1.5) + 64))
     if spec["family"] in ("milmmt", "hymt") and "\n" in text.strip():
-        # MiLMMT'nin istemi satır sonunda biter, Hy-MT2 satırları birleştirebiliyor (ölçüldü): satırlar ayrı çevrilir.
+        # MiLMMT'nin istemi satır sonunda biter, Hy-MT satırları birleştirebiliyor (ölçüldü): satırlar ayrı çevrilir.
         # Satırlara bölünmüş cümle ise birlikte çevrilir ve aynı sayıda satıra dengeli bölünür (mesaj kutuları)
         import text_fit
         out: List[str] = []

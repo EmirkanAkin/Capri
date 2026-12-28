@@ -1,0 +1,6 @@
+# -*- coding: utf-8 -*-
+# Testler, kod denetimi ve exe derlemesi
+-r requirements-core.txt
+pytest==9.1.1
+pyflakes==4.1.0
+pyinstaller==6.22.3

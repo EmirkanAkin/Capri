@@ -9,7 +9,6 @@ Kullanıcı verileri (portable_cache, modeller, ayarlar, API anahtarları) asla 
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -23,13 +22,15 @@ from typing import Any, Callable, Dict, List, Optional, Tuple  # noqa: F401
 
 import requests
 
+import download
+from fileio import inside
 from paths import APP_DIR, FROZEN, RES_DIR
 STAGING_DIR = APP_DIR / "portable_cache" / "update"
 # CAPRI_UPDATE_API: test sunucusu ya da kurum içi ayna için adres şablonu ({repo} yer tutucusuyla)
 API = os.environ.get("CAPRI_UPDATE_API") or "https://api.github.com/repos/{repo}/releases/latest"
 BUILD_INFO = RES_DIR / "build_info.json"
 # Güncelleme paketinin asla dokunmayacağı yollar (kullanıcı verisi)
-PROTECTED = ("portable_cache", "model", "model_nllb", "models_llm", "runtime", "tools", "data", "config_providers.json", "gemini_api_key.txt",
+PROTECTED = ("portable_cache", "model", "model_nllb", "models_llm", "models_ocr", "runtime", "tools", "data", "config_providers.json", "gemini_api_key.txt",
              "glossary.json", "glossary_rpgm.json", "glossary_nsfw.json", "terms.json")
 LogFn = Callable[[str], None]
 
@@ -107,62 +108,22 @@ def check(current: str, repo: str, timeout: float = 10) -> Dict[str, Any]:
 
 
 def _protected(rel: Path) -> bool:
-    return bool(rel.parts) and rel.parts[0] in PROTECTED
-
-
-class DownloadError(RuntimeError):
-    """İndirilen paket eksik ya da bozuk; hiçbir dosyaya dokunulmadı."""
-
-
-def verify_download(path: Path, size: int = 0, digest: str = "") -> None:
-    """GitHub'dan indirilen dosyayı API'nin verdiği boyut ve SHA-256 özetiyle karşılaştırır; uymazsa siler ve
-    DownloadError fırlatır. Özet verilmemişse (eski sürümler) yalnızca boyut denetlenir."""
-    actual = path.stat().st_size
-    if size and actual != size:
-        path.unlink(missing_ok=True)
-        raise DownloadError(f"İndirme yarım kaldı ({actual:,} / {size:,} bayt). İnternet bağlantını kontrol edip "
-                            "tekrar dene.".replace(",", "."))
-    algo, _, want = (digest or "").partition(":")
-    if algo.lower() == "sha256" and want:
-        hasher = hashlib.sha256()
-        with open(path, "rb") as handle:
-            for chunk in iter(lambda: handle.read(1 << 20), b""):
-                hasher.update(chunk)
-        if hasher.hexdigest().lower() != want.strip().lower():
-            path.unlink(missing_ok=True)
-            raise DownloadError("İndirilen paketin SHA-256 özeti GitHub'daki ile uyuşmuyor; paket kurulmadı. Tekrar dene.")
+    return bool(rel.parts) and rel.parts[0].casefold() in PROTECTED
 
 
 def stage(asset_url: str, version: str, log: LogFn = print,
           progress: Optional[Callable[[int, int], None]] = None, expected_size: int = 0, digest: str = "") -> Path:
-    """Sürüm paketini indirir, boyutunu ve (GitHub verdiyse) SHA-256 özetini doğrular, ara klasöre açar;
-    paketteki tek üst klasörü otomatik soyar."""
+    """Sürüm paketini indirir, boyutunu ve GitHub'ın verdiği SHA-256 özetini doğrular, ara klasöre açar; paketteki tek üst
+    klasörü otomatik soyar. digest: "sha256:<onaltılık>"; özet yoksa güncelleme kurulmaz."""
     target = STAGING_DIR / version
     if target.exists():
         shutil.rmtree(target)
     target.mkdir(parents=True)
     archive = STAGING_DIR / f"{version}.zip"
     log(f"Güncelleme indiriliyor: {asset_url}")
-    hasher = hashlib.sha256()
-    with requests.get(asset_url, stream=True, timeout=120, headers={"User-Agent": "Capri"}) as resp:
-        resp.raise_for_status()
-        total, done = int(resp.headers.get("content-length") or 0), 0
-        with archive.open("wb") as out:
-            for chunk in resp.iter_content(1 << 16):
-                out.write(chunk)
-                hasher.update(chunk)
-                done += len(chunk)
-                if progress:
-                    progress(done, total)
-    expected = expected_size or total
-    if expected and done != expected:
-        archive.unlink(missing_ok=True)
-        raise DownloadError(f"İndirme yarım kaldı ({done:,} / {expected:,} bayt). İnternet bağlantını kontrol edip "
-                            "tekrar dene.".replace(",", "."))
-    algo, _, want = (digest or "").partition(":")
-    if algo.lower() == "sha256" and want and hasher.hexdigest().lower() != want.strip().lower():
-        archive.unlink(missing_ok=True)
-        raise DownloadError("İndirilen paketin SHA-256 özeti GitHub'daki ile uyuşmuyor; paket kurulmadı. Tekrar dene.")
+    algo, _, sha256 = digest.partition(":")
+    download.fetch(asset_url, archive, sha256 if algo.lower() == "sha256" else "", expected_size, label=f"Capri {version}",
+                   progress=progress)
     try:
         with zipfile.ZipFile(archive) as zf:
             bad = zf.testzip()
@@ -170,18 +131,17 @@ def stage(asset_url: str, version: str, log: LogFn = print,
         bad = archive.name
     if bad:
         archive.unlink(missing_ok=True)
-        raise DownloadError("İndirilen paket bozuk; kurulmadı. Tekrar dene.")
+        raise download.DownloadError("İndirilen paket bozuk; kurulmadı. Tekrar dene.")
     with zipfile.ZipFile(archive) as zf:
         names = [n for n in zf.namelist() if not n.endswith("/")]
         prefix = ""
         tops = {n.split("/", 1)[0] for n in names}
         if len(tops) == 1 and all("/" in n for n in names):
             prefix = tops.pop() + "/"
-        root = target.resolve()
         for name in names:
             rel = Path(name[len(prefix):])
-            dest = (root / rel).resolve()
-            if root not in dest.parents or _protected(rel):
+            dest = inside(target, rel)
+            if not dest or _protected(rel):
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(name) as src, dest.open("wb") as out:
@@ -309,28 +269,3 @@ def take_result(app_dir: Path = APP_DIR) -> Optional[Dict[str, Any]]:
     shutil.rmtree(STAGING_DIR, ignore_errors=True)
     cleanup(app_dir)
     return result
-
-
-def launch_command(app_dir: Path = APP_DIR) -> str:
-    """Güncelleme sonrası uygulamayı yeniden açan komut (exe veya kaynak kod)."""
-    if FROZEN:
-        return f'start "" /D "{app_dir}" "{app_dir / Path(sys.executable).name}"'
-    pythonw = Path(sys.executable).with_name("pythonw.exe")
-    return f'start "" /D "{app_dir}" "{pythonw if pythonw.exists() else sys.executable}" "{app_dir / "Capri.pyw"}"'
-
-
-def write_apply_script(staged: Path, app_dir: Path = APP_DIR, pid: Optional[int] = None) -> Path:
-    """Uygulama kapandıktan sonra dosyaları kopyalayıp yeniden başlatan betik (kullanıcı verisi hariç)."""
-    excludes = " ".join(f'"{name}"' for name in PROTECTED)
-    script = staged.parent / "apply_update.bat"
-    wait = f'''
-:bekle
-tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul
-if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto bekle)''' if pid else "timeout /t 2 /nobreak >nul"
-    script.write_text(f'''@echo off
-chcp 65001 >nul
-{wait}
-robocopy "{staged}" "{app_dir}" /E /XD {excludes} /XF {excludes} /NFL /NDL /NJH /NJS >nul
-{launch_command(app_dir)}
-''', encoding="utf-8")
-    return script

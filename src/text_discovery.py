@@ -66,6 +66,32 @@ def set_source_language(code: str) -> None:
     DEFAULT_LANG = code if code and code != "auto" else "en"
 
 
+# Tek başına Türkçe kanıtı sayılan sözcükler (İngilizce metinde ad, kekeleme ya da başka dilde sözcük olabilenler hariç)
+_TR_SURE = _TR - set("o da de ne var ben sen ile bu bir her mi mu ol sag sey bile ama biz siz sana seni beni".split())
+_TR_ONLY_LETTERS = re.compile(r"[ğışĞİŞ]")
+
+
+def already_turkish(text: str) -> bool:
+    """Satır zaten Türkçe mi (kısmen çevrilmiş oyun, yarım yama)? Türkçe hedefte modele gönderilmez. Emin olmak için
+    satırda hiç İngilizce işlev sözcüğü olmamalı ve en az iki Türkçe işaret bulunmalıdır."""
+    if _CJK.search(text):
+        return False
+    words = [w.lower() for w in _WORD.findall(GENERIC_TAGS.sub(" ", text))]
+    if any(w in _EN and w not in _TR for w in words):
+        return False
+    sure = sum(1 for w in words if w in _TR_SURE or _TR_ONLY_LETTERS.search(w))
+    weak = sum(1 for w in words if w in _TR or _TR_LETTERS.search(w))
+    return sure >= 1 and sure + weak >= 2
+
+
+def has_letters(text: str) -> bool:
+    """Satırda kaynak dilin harfi var mı: Latin alfabeli kaynakta Latin harfi, Japonca / Çince / Korece / Rusça gibi
+    kaynaklarda herhangi bir harf (oyunun öbür dillerdeki satırları alınmasın)."""
+    if DEFAULT_LANG in CJK_LANGS or DEFAULT_LANG in ("ru", "uk", "bg", "sr", "el", "ar", "fa", "he", "th", "hi"):
+        return bool(re.search(r"[^\W\d_]", text))
+    return bool(re.search(r"[A-Za-z]", text))
+
+
 def sentence_score(text: str, lang: str = "en", protect: Optional[Pattern[str]] = None) -> float:
     """Dizginin kaynak dilde okunacak metin olma olasılığı (0..1). 0,7 üstü cümle, 0,3 üstü etiket ("Attack")."""
     t = (protect if protect is not None else GENERIC_TAGS).sub(" ", text)
@@ -263,12 +289,13 @@ class Leftover:
 
 
 def coverage(found: Iterable[Tuple[str, str]], lang: str = "en", protect: Optional[Pattern[str]] = None,
-             limit: int = 12) -> Tuple[int, List[Leftover]]:
-    """(kaynak dilde kalan benzersiz cümle sayısı, yer yer liste). found: (yer, dizgi)."""
+             limit: int = 12, ignore: Optional[Callable[[str], bool]] = None) -> Tuple[int, List[Leftover]]:
+    """(kaynak dilde kalan benzersiz cümle sayısı, yer yer liste). found: (yer, dizgi). ignore: kaynak dilde görünse de
+    sayılmayacak dizgiler (Capri'nin az önce yazdığı çeviriler, coverage_scan.written)."""
     by_place: Dict[str, Set[str]] = defaultdict(set)
     for where, value in found:
-        if sentence_score(value, lang, protect) >= TEXT:
+        if value not in by_place[where] and sentence_score(value, lang, protect) >= TEXT and not (ignore and ignore(value)):
             by_place[where].add(value)
     total = len({v for values in by_place.values() for v in values})
-    places = sorted(by_place.items(), key=lambda kv: -len(kv[1]))[:limit]
+    places = sorted(((k, v) for k, v in by_place.items() if v), key=lambda kv: -len(kv[1]))[:limit]
     return total, [Leftover(where, len(values), sorted(values, key=len)[:3]) for where, values in places]

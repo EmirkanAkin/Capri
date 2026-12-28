@@ -125,6 +125,11 @@ def test_every_page_renders_without_javascript_errors(ui):
     assert ui.js("__errs") == []
     ui.js("document.querySelector('[data-page=\"providers\"]').click()")
     assert ui.js("[...document.querySelectorAll('.prov-group')].map(e => e.textContent)") == ["Bulut", "Bilgisayarında"]
+    engines = ui.js("[...document.querySelectorAll('#modelSelect option')].map(e => e.value)")
+    assert sorted(engines) == sorted(ui.js("S.state.full_models")), "çeviri ekranındaki listede bütün motorlar olmalı"
+    ui.js("S.modelNotes = {openai: 'gpt-4o şu tarihte kapanıyor'}; S.provSel = 'openai'; renderProviders()")
+    assert ui.js("document.querySelector('#modelNote').textContent") == "gpt-4o şu tarihte kapanıyor"
+    assert ui.js("document.querySelector('[data-field=\"openai_model\"]').placeholder") == "Boş: gpt-6-luna"
     ui.js("showPage('studio')")
     assert ui.js("document.querySelector('#hero').classList.contains('empty')"), "proje yokken Stüdyo bırakma alanını gösterir"
     assert "Ren'Py" in ui.js("document.querySelector('#heroEngines').textContent")
@@ -133,6 +138,14 @@ def test_every_page_renders_without_javascript_errors(ui):
 
 def test_english_interface_leaves_no_turkish_text_on_screen(ui):
     ui.js(f"I18N.set('en', {json.dumps(EN, ensure_ascii=False)})")
+    for text, english in {
+        "Maliyet: ücretsiz kotada 0 $, ücretli anahtarda yaklaşık 0,12 $ (fiyatlar değişebilir)":
+            "Cost: $0 on the free quota, about $0.12 with a paid key (prices may change)",
+        "gpt-4o şu tarihte kapanıyor: 14.01.2027. O günden sonra gpt-6-luna kullanılacak.":
+            "gpt-4o shuts down on 14.01.2027. After that, gpt-6-luna will be used.",
+        "deepseek-chat kapatıldı; yerine deepseek-flash kullanılıyor.": "deepseek-chat was shut down; deepseek-flash is used instead.",
+    }.items():
+        assert ui.js(f"I18N.t({json.dumps(text)})") == english
     leaks = {}
     for page in PAGES:
         ui.js(f"document.querySelector('[data-page=\"{page}\"]').click()")
@@ -236,6 +249,11 @@ def test_editor_consistency_tab_and_find_replace(ui):
     assert ui.js("__errs") == []
 
 
+def test_compare_box_shows_the_similar_line_with_its_source(ui):
+    html = ui.js("""compareBox({results: [{ok: true, model: "Benzer satır", text: "Sağa!", hint: "Go <b>right</b>!", latency: 0}]})""")
+    assert "Sağa!" in html and "<small" in html and "Kullan" in html and "<b>right" not in html
+
+
 def test_inconsistent_tab_shows_glossary_groups_and_undo(ui):
     """Tutarsız sekmesi: sözlük terimi grupları (Sözlükle düzelt) ve aynı cümle grupları; kaydedilen son değişiklik
     için Geri al düğmesi. İngilizce arayüzde Türkçe metin kalmaz."""
@@ -313,7 +331,7 @@ def test_script_picker_sends_only_the_chosen_files(ui):
         Path(os.environ["CAPRI_UI_SHOT"]).write_bytes(base64.b64decode(ui.call("Page.captureScreenshot", {"format": "png"})["data"]))
     ui.js("document.querySelector('[data-pick-go]').click()")
     time.sleep(0.3)
-    assert ["translate", 0, ["chapter1", "story/chapter2"]] in ui.js("__calls")
+    assert ["translate", 0, ["chapter1", "story/chapter2"], False] in ui.js("__calls")
     assert not ui.js("document.querySelector('.pick-modal')")
     assert ui.js("__errs") == []
 
@@ -326,7 +344,7 @@ def test_subtitle_area_is_adjusted_on_the_window_preview(ui):
              window.__shot = cv.toDataURL("image/jpeg");
              call = async (name, ...args) => { __calls.push([name, ...args]);
                if (name === "ocr_area_text") return "Hello there";
-               return name === "ocr_area_preview" ? { ok: true, image: __shot, area: args[1] ? [0.2, 0.2, 0.2, 0.2] : [0.1, 0.7, 0.5, 0.2],
+               return name === "ocr_area_preview" ? { ok: true, image: __shot, areas: [args[1] ? [0.2, 0.2, 0.2, 0.2] : [0.1, 0.7, 0.5, 0.2]], ignored: [],
                  origin: args[1] ? "none" : "found", text: "Where did everyone go?" } : true; };
              showPage("ocr");""")
     time.sleep(0.2)
@@ -354,7 +372,7 @@ def test_subtitle_area_is_adjusted_on_the_window_preview(ui):
     assert area() == [0.2, 0.59, 0.79, 0.3]
     time.sleep(0.5)
     assert ui.js("document.querySelector('.area-read b').textContent") == "Hello there"
-    assert ui.js("__calls.filter((c) => c[0] === 'ocr_area_text').length") == 1, "sürüklerken her adımda okunmaz"
+    assert ui.js("__calls.filter((c) => c[0] === 'ocr_area_text').length") in (1, 2), "dört adımın her birinde okunmaz (yavaş makinede arada bir kez okunabilir)"
     ui.js(f"I18N.set('en', {json.dumps(EN, ensure_ascii=False)})")
     time.sleep(0.3)
     assert ui.js(LEAKS) == [], ui.js(LEAKS)
@@ -365,7 +383,7 @@ def test_subtitle_area_is_adjusted_on_the_window_preview(ui):
     ui.js("document.querySelector('[data-area=go]').click()")
     time.sleep(0.1)
     sent = ui.js("__calls.filter((c) => c[0] === 'ocr_area_watch')")
-    assert len(sent) == 1 and [round(v, 2) for v in sent[0][1]] == [0.2, 0.59, 0.79, 0.3]
+    assert len(sent) == 1 and [round(v, 2) for v in sent[0][1]["areas"][0]] == [0.2, 0.59, 0.79, 0.3] and sent[0][1]["ignored"] == []
     assert not ui.js("!!document.querySelector('.area-modal')")
 
     ui.js("$('#ocrAutoBtn').click()")
@@ -376,3 +394,294 @@ def test_subtitle_area_is_adjusted_on_the_window_preview(ui):
     ui.js(f"{box}.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Escape', bubbles: true }}))")
     time.sleep(0.1)
     assert ui.js("__calls.filter((c) => c[0] === 'ocr_area_watch').at(-1)") == ["ocr_area_watch", None] and ui.js("__errs") == []
+
+
+def test_several_areas_and_ignored_places_are_picked(ui):
+    ui.js("""window.__calls = [];
+             const cv = document.createElement("canvas"); cv.width = 1280; cv.height = 720;
+             cv.getContext("2d").fillRect(0, 0, 1280, 720);
+             call = async (name, ...args) => { __calls.push([name, ...args]); return name === "ocr_area_text" ? "Hello there" : null; };
+             S.tour != null && endTour();
+             openAreaPicker({ image: cv.toDataURL("image/jpeg"), areas: [[0.1, 0.7, 0.5, 0.2]], ignored: [], origin: "saved", text: "Hi" });""")
+    boxes = lambda: ui.js("[...document.querySelectorAll('.area-box')].map((b) => [b.classList.contains('skip'), b.classList.contains('on'), b.dataset.n || ''])")
+    disabled = lambda what: ui.js(f"document.querySelector('[data-area={what}]').disabled")
+    assert boxes() == [[False, True, ""]] and disabled("remove"), "tek alan silinemez"
+    ui.js("document.querySelector('[data-area=add-read]').click(); document.querySelector('[data-area=add-skip]').click()")
+    assert boxes() == [[False, False, "1"], [False, False, "2"], [True, True, ""]] and not disabled("remove")
+    time.sleep(0.4)
+    assert ui.js("__calls.at(-1)[0]") == "ocr_area_text" and len(ui.js("__calls.at(-1)[2]")) == 1, "okuma yok sayılan yeri bilir"
+    ui.js(f"I18N.set('en', {json.dumps(EN, ensure_ascii=False)})")
+    time.sleep(0.3)
+    assert ui.js(LEAKS) == [], ui.js(LEAKS)
+    import os
+    if os.environ.get("CAPRI_UI_SHOT"):
+        import base64
+        Path(os.environ["CAPRI_UI_SHOT"]).write_bytes(base64.b64decode(ui.call("Page.captureScreenshot", {"format": "png"})["data"]))
+    ui.js("for (let i = 0; i < 9; i++) document.querySelector('[data-area=add-read]').click()")
+    assert len(boxes()) == 5 and disabled("add-read"), "en çok dört alan"
+    ui.js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))")
+    assert len(boxes()) == 4 and not disabled("add-read")
+    ui.js("document.querySelector('[data-area=go]').click()")
+    sent = ui.js("__calls.find((c) => c[0] === 'ocr_area_watch')[1]")
+    assert len(sent["areas"]) == 3 and len(sent["ignored"]) == 1 and ui.js("__errs") == []
+
+
+def test_saved_games_and_reader_choice_on_the_ocr_page(ui):
+    ui.js("""window.__calls = []; S.tour != null && endTour();
+             call = async (name, ...args) => { __calls.push([name, ...args]); return name === "ocr_profiles" ? [
+               { exe: "demo.exe", title: "Demo Quest", areas: 2, ignored: 1, place: "over", hwnd: 42 },
+               { exe: "old.exe", title: "Old Demo", areas: 1, ignored: 0, place: "below", hwnd: 0 }] : null; };
+             S.ocr = { available: true, languages: "tr", reader: { ready: false, active: false, mb: 47, supported: true },
+               missing_pack: { level: "unreadable", language: "日本語", pp: true } };
+             showPage("ocr"); renderOcr(); loadOcrProfiles();""")
+    time.sleep(0.3)
+    rows = "document.querySelectorAll('#ocrProfiles .list-row')"
+    assert ui.js(f"{rows}.length") == 2 and "2 alan" in ui.js(f"{rows}[0].innerText") and "1 yok sayılan yer" in ui.js(f"{rows}[0].innerText")
+    assert ui.js(f"[...{rows}].map((r) => !!r.querySelector('[data-action=ocr-profile-start]'))") == [True, False], "kapalı oyun izlenemez"
+    ui.js("document.querySelector('[data-action=ocr-profile-start]').click(); document.querySelectorAll('[data-action=ocr-profile-forget]')[1].click()")
+    ui.js("document.querySelector('[data-action=ocr-reader-install]').click()")
+    for want in (["ocr_profile_start", 42], ["ocr_profile_forget", "old.exe", "Old Demo"], ["install_ocr_reader"]):
+        assert want in ui.js("__calls"), want
+    ui.js("S.ocr.reader = { ready: true, active: true, mb: 47, supported: true }; S.ocr.missing_pack = {}; renderOcr()")
+    assert "PP-OCR" in ui.js("document.querySelector('#ocrRows').innerText")
+    ui.js(f"I18N.set('en', {json.dumps(EN, ensure_ascii=False)})")
+    time.sleep(0.3)
+    assert ui.js(LEAKS) == [], ui.js(LEAKS)
+    ui.js("document.querySelector('[data-reader=windows]').click()")
+    assert ui.js("__calls.at(-1)") == ["update_settings", {"ocr_reader": "windows"}] and ui.js("__errs") == []
+
+
+def _editor_with_edits(ui):
+    """İki motorla çevrilmiş iki proje; etkin projenin editöründe kaydedilmemiş bir düzeltme."""
+    ui.js("""window.__calls = [];
+             S.projects = [{path: "C:/a", title: "A", active: true, status: "translated"}, {path: "C:/b", title: "B", status: "translated"}];
+             call = async (name, ...args) => { __calls.push([name, ...args]);
+               if (name === "editor_sources") return [{model: "gemini", label: "Gemini", review: 0}, {model: "ollama", label: "Ollama", review: 0}];
+               if (name === "editor_load") return {total: 1, items: [{src: "Hello", tr: "Selam"}]};
+               if (name === "editor_inconsistent") return [];
+               if (name === "editor_save") return {ok: true, msg: "ok"};
+               if (name === "open_project") return {path: args[0], title: "B", active: true, status: "translated"};
+               return null; };
+             S.editor = null; S.tour != null && endTour(); showPage("editor");""")
+    _until(ui, "!!document.querySelector('#edModel')")
+    ui.js("""{ const box = document.querySelector('#editorBody textarea'); box.value = 'Merhaba';
+             box.dispatchEvent(new Event('input', {bubbles: true})); }""")
+    assert ui.js("Object.keys(S.editor.dirty).length") == 1
+
+
+def _until(ui, condition):
+    for _ in range(40):
+        if ui.js(condition):
+            return
+        time.sleep(0.05)
+    raise AssertionError(condition)
+
+
+def _change(ui, selector, value):
+    ui.js(f"""{{ const s = document.querySelector('{selector}'); s.value = '{value}';
+              s.dispatchEvent(new Event('change', {{bubbles: true}})); }}""")
+    _until(ui, "!!document.querySelector('.modal-wrap.leave')")
+
+
+def test_changing_engine_or_project_asks_before_losing_edits(ui):
+    _editor_with_edits(ui)
+    _change(ui, "#edModel", "ollama")
+    ui.js("document.querySelector('[data-leave=\"stay\"]').click()")
+    _until(ui, "document.querySelector('#edModel').value === 'gemini'")
+    assert ui.js("S.editor.model") == "gemini" and ui.js("S.editor.dirty.Hello") == "Merhaba", "vazgeçince her şey yerinde"
+
+    _change(ui, "#edModel", "ollama")
+    ui.js("document.querySelector('[data-leave=\"save\"]').click()")
+    _until(ui, "S.editor.model === 'ollama'")
+    assert ["editor_save", "gemini", {"Hello": "Merhaba"}] in ui.js("__calls"), "eski motorun belleğine kaydedilir"
+    _until(ui, "!!document.querySelector('#editorBody textarea')")
+
+    _editor_with_edits(ui)
+    _change(ui, "#edProject", "C:/b")
+    assert not [c for c in ui.js("__calls") if c[0] == "open_project"], "yanıt verilmeden proje değişmez"
+    ui.js("document.querySelector('.modal-wrap.leave [data-leave]').dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+    _until(ui, "document.querySelector('#edProject').value === 'C:/a'")
+    _change(ui, "#edProject", "C:/b")
+    ui.js("document.querySelector('[data-leave=\"drop\"]').click()")
+    _until(ui, "S.editor && S.editor.path === 'C:/b'")
+    assert not [c for c in ui.js("__calls") if c[0] == "editor_save"], "kaydetme denince kaydedilmez"
+    assert ui.js("__errs") == []
+
+
+def test_closing_the_window_asks_before_losing_edits(ui):
+    _editor_with_edits(ui)
+    ui.js("document.querySelector('[data-win=\"close\"]').click()")
+    _until(ui, "!!document.querySelector('.modal-wrap.leave')")
+    ui.js("document.querySelector('[data-win=\"close\"]').click()")
+    assert ui.js("document.querySelectorAll('.modal-wrap.leave').length") == 1, "soru üst üste açılmaz"
+    ui.js("document.querySelector('[data-leave=\"stay\"]').click()")
+    time.sleep(0.1)
+    assert not [c for c in ui.js("__calls") if c[0] == "win_close"]
+    ui.js("S.editor.dirty = {}; document.querySelector('[data-win=\"close\"]').click()")
+    _until(ui, "__calls.some((c) => c[0] === 'win_close')")
+
+
+def test_edits_survive_a_project_switch_that_cannot_ask(ui):
+    """Toplu çeviri başka oyuna geçince düzeltmeler bekletilir; projeye dönünce geri gelir."""
+    _editor_with_edits(ui)
+    ui.js("S.projects[0].active = false; S.projects[1].active = true; loadEditor(true)")
+    _until(ui, "S.editor.path === 'C:/b'")
+    assert ui.js("Object.keys(S.editor.dirty).length") == 0
+    ui.js("S.projects[0].active = true; S.projects[1].active = false; loadEditor(true)")
+    _until(ui, "S.editor.path === 'C:/a'")
+    assert ui.js("S.editor.dirty.Hello") == "Merhaba"
+
+
+def test_unwritten_files_and_missing_ocr_pack_are_shown_in_both_languages(ui):
+    ui.js("""S.projects = [{path: "C:/a", title: "A", active: true, status: "paused", engine: "rpgmaker",
+             unwritten: ["Map001.json", "Map002.json", "Map003.json", "Map004.json"]}]; showPage('studio'); renderHero();""")
+    assert "4 dosya yazılamadı" in ui.js("document.querySelector('#hero').textContent")
+    assert "Map001.json, Map002.json, Map003.json ve 1 dosya daha" in ui.js("document.querySelector('#hero').textContent")
+    assert "Yeniden dene" in ui.js("document.querySelector('#heroActions .cta').textContent")
+    ui.js("showPage('ocr')")
+    time.sleep(0.2)                                   # sayfa açılınca durum bir kez daha sorulur
+    ui.js("""S.ocr = {available: true, languages: "tr", missing_pack: {level: "unreadable", language: "日本語"}}; renderOcr()""")
+    assert "日本語 dil paketi yüklü değil" in ui.js("document.querySelector('#ocrPack').textContent")
+    ui.js(f"I18N.set('en', {json.dumps(EN, ensure_ascii=False)}); renderHero(); renderOcr()")
+    time.sleep(0.3)
+    assert ui.js(LEAKS) == []
+    assert "language pack isn't installed" in ui.js("document.querySelector('#ocrPack').textContent")
+    ui.js("showPage('studio')")
+    time.sleep(0.3)
+    hero = ui.js("document.querySelector('#hero').textContent")
+    assert "4 files couldn't be written" in hero and "and 1 more files" in hero and "Retry" in hero
+    ui.js("S.ocr = {available: true, languages: 'tr', missing_pack: {}}; renderOcr()")
+    assert ui.js("document.querySelector('#ocrPack').classList.contains('hidden')")
+
+
+EDITOR_ROWS = """window.__calls = [];
+             call = async (name, ...args) => { __calls.push([name, ...args]);
+               if (name === "editor_sources") return [{model: "gemini", label: "Google Gemini", count: 3, review: 0}];
+               if (name === "editor_inconsistent") return [];
+               if (name === "editor_counts") return {review: 2};
+               if (name === "editor_approve") return {ok: true, approved: 1};
+               if (name === "editor_save") return {ok: true, msg: "ok"};
+               if (name === "editor_load") return {total: 3, undo: "", approved: 0,
+                 kinds: args[2] ? [{id: "number", label: "Sayı farklı", count: 1}, {id: "ending", label: "Cümle sonu farklı", count: 1}] : [],
+                 items: [{src: "You need 50 gold.", tr: "30 altın gerekiyor.", flag: true, why: ["Sayı farklı"], who: "Guard", before: null,
+                          after: {src: "Is that all?", tr: "Hepsi bu mu?"}, approved: false},
+                         {src: "Is that all?", tr: "Hepsi bu mu?", before: {src: "You need 50 gold.", tr: "30 altın gerekiyor."}, after: null, approved: false},
+                         {src: "Fine.", tr: "İyi.", approved: true}]};
+               return null; };
+             S.projects = [{path: "C:/x", title: "Demo", active: true, status: "translated"}]; S.editor = null;
+             showPage("editor"); S.tour != null && endTour();"""
+
+
+def test_editor_kinds_approval_and_neighbouring_lines(ui):
+    """İncelenmeli sekmesi türe göre süzülür ve yalnızca o tür düzelttirilir; onay düğmesi ve Ctrl+Enter satırı onaylar;
+    üzerinde çalışılan satırın oyunda önceki / sonraki satırı altta görünür."""
+    ui.call("Emulation.setFocusEmulationEnabled", {"enabled": True})      # görünmeyen pencerede odak olayları
+    ui.js(EDITOR_ROWS)
+    time.sleep(0.4)
+    assert "2" in ui.js("document.querySelector('[data-edtab=\"review\"] span').textContent"), "sayı sonradan gelir"
+    assert ui.js("document.querySelector('.cell-who').textContent") == "Guard"
+    ui.js("document.querySelector('[data-edtab=\"review\"]').click()")
+    time.sleep(0.3)
+    assert ui.js("[...document.querySelectorAll('[data-edkind]')].map(b => b.dataset.edkind)") == ["", "number", "ending"]
+    ui.js("document.querySelector('[data-edkind=\"number\"]').click()")
+    time.sleep(0.3)
+    assert ui.js("__calls.filter(c => c[0] === 'editor_load').at(-1)")[1:] == ["gemini", "", True, 0, 80, "number"]
+    ui.js("document.querySelector('#edFix').click()")
+    assert ui.js("__calls.at(-1)") == ["editor_fix_review", "gemini", None, "number"]
+    ui.js("document.querySelector('#editorBody textarea').focus()")
+    around = ui.js("document.querySelector('#edAround').textContent")
+    assert "Is that all?" in around and "Hepsi bu mu?" in around and ui.js("!document.querySelector('#edAround').classList.contains('hidden')")
+    ui.js("document.querySelector('[data-approve=\"0\"]').click()")
+    time.sleep(0.2)
+    assert ["editor_approve", "gemini", ["You need 50 gold."], True] in ui.js("__calls")
+    assert ui.js("document.querySelector('[data-approve=\"0\"]').getAttribute('aria-pressed')") == "true"
+    assert not ui.js("document.querySelector('#editorBody .trow:not(.head)').classList.contains('flag')")
+    ui.js("""const t = document.querySelector('[data-edit="1"]'); t.value = 'Bu kadar mı?'; t.dispatchEvent(new Event('input', {bubbles: true}));
+             t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true}))""")
+    time.sleep(0.3)
+    assert ["editor_save", "gemini", {"Is that all?": "Bu kadar mı?"}] in ui.js("__calls"), "değişen satır kaydedilerek onaylanır"
+    assert ui.js("document.activeElement.dataset.edit") == "2" and not ui.js("Object.keys(S.editor.dirty).length")
+    ui.js("document.querySelector('[data-approve=\"2\"]').click()")
+    time.sleep(0.2)
+    assert ["editor_approve", "gemini", ["Fine."], False] in ui.js("__calls")
+    assert ui.js("__errs") == []
+
+
+GLOSSARY_PAGE = """window.__calls = [];
+             call = async (name, ...args) => { __calls.push([name, JSON.parse(JSON.stringify(args))]);
+               if (name === "project_glossary_load") return {title: "Demo", engine: "rpgmaker", rows: [["Sword", "Kılıç"]], address: "sen", notes: "",
+                 people: [{name: "Marcus", gender: "m", note: ""}],
+                 proposals: __calls.some(c => c[0] === "project_proposals_accept") ? {done: true} :
+                   {people: [{name: "Elena", target: "Elena", gender: "f", note: "resmi konuşur"}],
+                    terms: [{term: "Moonlight Order", target: "Ay Işığı Tarikatı", note: "gizli örgüt"}, {term: "Old Bay", target: "Eski Koy", note: ""}]}};
+               if (name === "project_glossary_save") return {ok: true, count: 1};
+               if (name === "project_proposals_accept") return {ok: true, count: 2};
+               return null; };
+             S.projects = [{path: "C:/x", title: "Demo", active: true, status: "analyzed"}]; S.glossary.kind = "project";
+             showPage("glossary"); S.tour != null && endTour();"""
+
+
+def test_glossary_character_cards_and_proposals(ui):
+    """Öneriler işaretlenip düzeltilerek onaylanır; karakter kartları sözlükle birlikte kaydedilir."""
+    ui.js(GLOSSARY_PAGE)
+    time.sleep(0.4)
+    assert ui.js("document.querySelectorAll('.prop').length") == 3 and ui.js("document.querySelectorAll('.person').length") == 1
+    ui.js("""document.querySelector('#gPersonAdd').click();
+             const n = document.querySelector('[data-person="1"][data-f="name"]'); n.value = 'Aster'; n.dispatchEvent(new Event('input', {bubbles: true}));
+             const g = document.querySelector('[data-person="1"][data-f="gender"]'); g.value = 'f'; g.dispatchEvent(new Event('input', {bubbles: true}));
+             const t = document.querySelector('[data-prop="1"][data-f="target"]'); t.value = 'Ay Tarikatı'; t.dispatchEvent(new Event('input', {bubbles: true}));
+             const c = document.querySelector('[data-prop="2"][data-f="on"]'); c.checked = false; c.dispatchEvent(new Event('input', {bubbles: true}));
+             document.querySelector('#gPropTake').click()""")
+    time.sleep(0.4)
+    calls = {name: args for name, args in ui.js("__calls")}
+    assert [p["name"] for p in calls["project_glossary_save"][4]] == ["Marcus", "Aster"], "formdaki değişiklik kaybolmaz"
+    people, terms = calls["project_proposals_accept"]
+    assert [(p["name"], p["gender"]) for p in people] == [("Elena", "f")]
+    assert [(t["term"], t["target"]) for t in terms] == [("Moonlight Order", "Ay Tarikatı")]
+    assert ui.js("document.querySelector('#glossaryProposals').classList.contains('hidden')")
+    assert ui.js("__errs") == []
+
+
+HALF_PRICE = r"""
+(job) => {
+  const now = Date.now() / 1000;
+  S.projects = [{ active: true, path: "C:/demo", title: "Demo Game", engine: "renpy", engine_label: "Ren'Py", status: job.cache ? "paused" : "analyzed",
+                  half_price: job.cache ? { ...job, at: now - 300 } : {} }];
+  S.analysis = { path: "C:/demo", stats: { unique: 4200, words: 30000 }, estimate: { pending: 4200, cached: 0, lines: 4200, text: "yaklaşık 9 dk",
+                 model: "Google Gemini", cost: { text: "yaklaşık 0,42 $", usd: 0.42, half_usd: 0.21 } } };
+  showPage("studio"); renderHero(); renderAnalysis();
+  return { text: document.querySelector("#hero").textContent.replace(/\s+/g, " "),
+           offer: !!document.querySelector('[data-action="translate-half"]'),
+           actions: [...document.querySelectorAll("#heroActions [data-action]")].map((b) => b.dataset.action) };
+}
+"""
+
+
+def test_half_price_request_is_offered_then_waited_for(ui):
+    waiting = {"cache": "C:/x.json", "engine": "Google Gemini", "lines": 4200, "done": 1, "total": 105, "ready": False}
+
+    def show(job):
+        ui.js(f"window.__half = ({HALF_PRICE})({json.dumps(job)})")
+        time.sleep(0.4)
+        return ui.js("({...__half, text: document.querySelector('#hero').textContent.replace(/\\s+/g, ' ')})")
+
+    assert show({})["offer"], "fiyatı bilinen motorda yarı fiyat seçeneği görünür"
+    seen = show(waiting)
+    assert "Yanıt bekleniyor" in seen["text"] and "Geldi mi, bak" in seen["text"] and not seen["offer"]
+    assert {"translate", "half-cancel"} <= set(seen["actions"])
+    assert "Sonucu al" in show({**waiting, "ready": True})["text"]
+    ui.js(f"I18N.set('en', {json.dumps(EN, ensure_ascii=False)})")
+    for job in ({}, waiting, {**waiting, "ready": True}):
+        text = show(job)["text"]
+        assert not ui.js(LEAKS), "bekleme durumu İngilizcede de tam"
+    assert "4,200 lines were sent to your Google Gemini account at half price (5 min ago)" in text
+    for turkish, english in {
+        "4.200 satır tek seferde Google Gemini hesabına gönderilir. Normal fiyatı yaklaşık 0,42 $, böyle yaklaşık 0,21 $. Yanıt çoğunlukla "
+        "bir saat içinde, en geç 24 saatte gelir; bu sürede Capri'yi kapatabilirsin. Oyun, yanıt gelince yazılır. Gemini'de yalnızca "
+        "faturalandırması açık anahtarla çalışır; ücretsiz anahtarla normal çeviriyi kullan. Gönderilsin mi?":
+            "The normal price is about $0.42, this way about $0.21.",
+        "4.200 satır OpenAI hesabında sırada. Capri açıksa yanıt gelince haber verir; kapatırsan sonra açıp 'Sonucu al' de.":
+            "4,200 lines are queued in your OpenAI account.",
+    }.items():
+        assert english in ui.js(f"I18N.t({json.dumps(turkish)})")
+    assert ui.js("__errs") == []

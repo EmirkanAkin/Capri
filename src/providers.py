@@ -14,43 +14,28 @@ import re
 import shutil
 import threading
 import time
-import urllib.request
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
 
 from paths import APP_DIR
+import batch_request
+import cloud_models
 import cloud_providers
+import cloud_request
+import download
 import translation_check
+import translation_plan
+import unchanged
 from fileio import atomic_write_text
 CONFIG_FILE = APP_DIR / "portable_cache" / "providers.json"
 LEGACY_CONFIG_FILE = APP_DIR / "config_providers.json"
 GEMINI_LEGACY_FILE = APP_DIR / "gemini_api_key.txt"
 
 # Hugging Face Model Dosyaları ve Boyutları
-OPUS_MODEL_FILES = {
-    "config.json": 1_137,
-    "generation_config.json": 301,
-    "pytorch_model.bin": 469_780_741,
-    "source.spm": 796_953,
-    "target.spm": 833_391,
-    "special_tokens_map.json": 65,
-    "tokenizer_config.json": 337,
-    "vocab.json": 1_501_287,
-}
-
-NLLB_MODEL_FILES = {
-    "config.json": 846,
-    "generation_config.json": 189,
-    "pytorch_model.bin": 2_460_457_927,
-    "sentencepiece.bpe.model": 4_852_054,
-    "special_tokens_map.json": 3_548,
-    "tokenizer.json": 17_331_176,
-    "tokenizer_config.json": 564,
-}
-
 OPUS_BASE_URL = "https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-en-tr/resolve/main"
 NLLB_BASE_URL = "https://huggingface.co/facebook/nllb-200-distilled-600M/resolve/main"
 
@@ -63,10 +48,10 @@ class ProviderConfig:
     gemini_model: str = "auto"  # "auto": erişilebilen tüm modelleri hız sırasıyla dene
     # OpenAI
     openai_key: str = ""
-    openai_model: str = "gpt-4o-mini"
+    openai_model: str = cloud_models.DEFAULTS["openai"]
     # Anthropic Claude
     anthropic_key: str = ""
-    anthropic_model: str = "claude-3-5-haiku-20241022"
+    anthropic_model: str = cloud_models.DEFAULTS["anthropic"]
     # DeepL
     deepl_key: str = ""
     # Ollama (Yerel LLM)
@@ -77,6 +62,8 @@ class ProviderConfig:
     nllb_dir: str = "model_nllb"
     # Ek bulut sağlayıcıları (cloud_providers): {id: {"key", "model", "base_url", "region"}}
     extra: Dict[str, Dict[str, str]] = field(default_factory=dict)
+    # Ayar dosyasında yazan, kapandığı için yerine başkası kullanılan model adları: {sağlayıcı: eski ad} (kaydedilmez)
+    replaced: Dict[str, str] = field(default_factory=dict)
 
 
 PROVIDER_DISPLAY_INFO = {
@@ -85,7 +72,7 @@ PROVIDER_DISPLAY_INFO = {
         "badge": "⚡ Ultra Hızlı Bulut",
         "badge_color": "#38bdf8",
         "category": "Bulut Yapay Zeka",
-        "description": "Google'ın en yeni ve en hızlı çok dilli yapay zekası (Gemini 2.5 / 1.5 Flash). Binlerce satırı dakikalar içinde yüksek edebi akıcılıkla çevirir. Çoklu API anahtarı rotasyonunu tam destekler.",
+        "description": "Google'ın en yeni ve en hızlı çok dilli yapay zekası. Binlerce satırı dakikalar içinde yüksek edebi akıcılıkla çevirir. Çoklu API anahtarı rotasyonunu tam destekler.",
         "requires_key": True,
         "is_offline": False,
     },
@@ -94,7 +81,7 @@ PROVIDER_DISPLAY_INFO = {
         "badge": "🤖 Gelişmiş LLM",
         "badge_color": "#10a37f",
         "category": "Bulut Yapay Zeka",
-        "description": "OpenAI GPT-4o ve GPT-4o-mini modelleri. Oyun içi nüansları, kelime oyunlarını ve diyalog tonunu yüksek sadakatle aktarır.",
+        "description": "OpenAI GPT modelleri. Oyun içi nüansları, kelime oyunlarını ve diyalog tonunu yüksek sadakatle aktarır.",
         "requires_key": True,
         "is_offline": False,
     },
@@ -103,7 +90,7 @@ PROVIDER_DISPLAY_INFO = {
         "badge": "🧠 Yüksek Edebi Akıcılık",
         "badge_color": "#d97706",
         "category": "Bulut Yapay Zeka",
-        "description": "Claude 3.5 Sonnet ve Claude 3.5 Haiku modelleri. Roman dili, diyalog akıcılığı ve karmaşık anlatılarda sektör standartlarında edebi çeviri sağlar.",
+        "description": "Claude Haiku, Sonnet ve Opus modelleri. Roman dili, diyalog akıcılığı ve karmaşık anlatılarda sektör standartlarında edebi çeviri sağlar.",
         "requires_key": True,
         "is_offline": False,
     },
@@ -146,6 +133,41 @@ PROVIDER_DISPLAY_INFO = {
 }
 
 
+def _renew_models(cfg: ProviderConfig) -> None:
+    """Kapanmış model adları yerine geçenle değiştirilir; eski ad kullanıcıya söylenmek üzere saklanır."""
+    for pid, name in (("openai", cfg.openai_model), ("anthropic", cfg.anthropic_model)):
+        now = cloud_models.current(pid, name)
+        if now != name:
+            cfg.replaced[pid] = name
+            setattr(cfg, f"{pid}_model", now)
+    for pid, values in cfg.extra.items():
+        name = (values.get("model") or "").strip()
+        if name and cloud_models.current(pid, name) != name:
+            cfg.replaced[pid] = name
+            values["model"] = cloud_models.current(pid, name)
+
+
+def selected_model(cfg: ProviderConfig, provider: str) -> str:
+    """Sağlayıcıda kullanılacak model adı (maliyet tahmini ve uyarı için); listeden seçilecekse boş metin."""
+    if provider == "gemini":
+        chosen = getattr(cfg, "gemini_model", "auto")
+        return gemini_defaults()[0] if chosen in ("", "auto") else cloud_models.current("gemini", chosen)
+    if provider in ("openai", "anthropic"):
+        return cloud_models.current(provider, getattr(cfg, f"{provider}_model"))
+    if provider in cloud_providers.CHAT_PROVIDERS:
+        chosen = (cloud_providers.extra(cfg, provider).get("model") or "").strip()
+        return chosen or cloud_providers.CHAT_PROVIDERS[provider]["model"]
+    return ""
+
+
+def model_note(cfg: ProviderConfig, provider: str) -> str:
+    """Seçili model kapandıysa ya da yakında kapanacaksa gösterilecek uyarı. Gemini'de "Otomatik" seçiliyse uyarı
+    gerekmez: kapanan modelden sonrakine kendiliğinden geçilir."""
+    if provider == "gemini" and getattr(cfg, "gemini_model", "auto") in ("", "auto"):
+        return ""
+    return cloud_models.closing_note(provider, selected_model(cfg, provider), cfg.replaced.get(provider, ""))
+
+
 SECRET_FIELDS = ("gemini_keys", "openai_key", "anthropic_key", "deepl_key")
 
 
@@ -183,9 +205,9 @@ def load_provider_config() -> ProviderConfig:
             cfg.gemini_keys = data.get("gemini_keys", cfg.gemini_keys)
             cfg.gemini_model = data.get("gemini_model", cfg.gemini_model) or "auto"
             cfg.openai_key = data.get("openai_key", "")
-            cfg.openai_model = data.get("openai_model", "gpt-4o-mini")
+            cfg.openai_model = data.get("openai_model") or cfg.openai_model
             cfg.anthropic_key = data.get("anthropic_key", "")
-            cfg.anthropic_model = data.get("anthropic_model", "claude-3-5-haiku-20241022")
+            cfg.anthropic_model = data.get("anthropic_model") or cfg.anthropic_model
             cfg.deepl_key = data.get("deepl_key", "")
             # Windows "localhost"u önce IPv6 (::1) dener; Ollama orada dinlemez ve her istek ~2 sn bekler
             cfg.ollama_host = (data.get("ollama_host") or "http://127.0.0.1:11434").replace("//localhost", "//127.0.0.1")
@@ -198,6 +220,7 @@ def load_provider_config() -> ProviderConfig:
                          if pid in cloud_providers.ALL and isinstance(values, dict)}
         except Exception:
             pass
+    _renew_models(cfg)
 
     import secrets_store
     if secrets_store.available():
@@ -221,8 +244,8 @@ def load_provider_config() -> ProviderConfig:
 
 GEMINI_MODELS_FILE = APP_DIR / "portable_cache" / "gemini_models.json"
 GEMINI_FALLBACK_MODELS = [
-    "gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-flash-latest",
-    "gemini-2.5-flash", "gemini-pro-latest", "gemini-2.5-pro",
+    "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest",
+    "gemini-3.8-flash", "gemini-pro-latest",
 ]
 # Metin çevirisine uygun olmayan modeller (ses, görsel, müzik, ajan, araştırma…)
 _GEMINI_EXCLUDE = re.compile(
@@ -230,11 +253,17 @@ _GEMINI_EXCLUDE = re.compile(
     r"customtools|live|audio|veo|imagen|aqa|learnlm", re.I)
 
 
-# Çeviri kalitesi ölçümü (aynı 28 satırlık partiler, Türkçe hedef, 2026-12): 3.1-flash-lite bozuk kelime üretmedi;
-# 3.5-flash-lite ve onu gösteren -latest takma adı her partide birkaç uydurma kelime ("akklı", "Tapkanın", "tmm") ve
-# yanlış anlam ("Sagittarius" → "Yaylar") üretti. Ölçülmemiş modeller: sabit sürüm, önizleme, takma ad sırasıyla.
+# Çeviri kalitesi ölçümü (bench/compare_models.py: aynı 124 satır, Türkçe hedef, 2026-12-28; sonuçlar bench/README.md).
+# 3.1-flash-lite en yakın çeviriyi verdi ve satır atlamadı; 3.5-flash-lite (ve onu gösteren -latest takma adı) deyimleri
+# kelimesi kelimesine çevirdi, seyrek de olsa bozuk sözcük ("kollarıın", "Tск") üretti. 3.1 kapanınca (cloud_models)
+# sıra kendiliğinden 3.5'e geçer. "lite" olmayan modeller ücretsiz katmanda satır başına 5-30 kat yavaştı.
 GEMINI_TRANSLATION_QUALITY = {"gemini-3.1-flash-lite": 0, "gemini-3.5-flash-lite": 2, "gemini-flash-lite-latest": 2}
-GEMINI_TRANSLATION_DEFAULTS = ["gemini-3.1-flash-lite", "gemini-flash-lite-latest"]
+GEMINI_TRANSLATION_DEFAULTS = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+
+
+def gemini_defaults() -> List[str]:
+    """Çeviride önerilen modeller, iyiden kötüye; kapanmış olanlar atlanır."""
+    return [name for name in GEMINI_TRANSLATION_DEFAULTS if not cloud_models.closed("gemini", name)]
 
 
 def gemini_poor_translator(name: str) -> bool:
@@ -307,14 +336,39 @@ def note_gemini_success(name: str) -> None:
     del _GEMINI_LAST_GOOD[3:]
 
 
+GEMINI_REMOVED_FILE = APP_DIR / "portable_cache" / "gemini_removed.json"
+GEMINI_REMOVED_DAYS = 7          # sonra yeniden denenir (model geri gelebilir, anahtar değişmiş olabilir)
+
+
+def gemini_removed() -> Dict[str, float]:
+    """HTTP 404 veren modeller {ad: zaman}: Google bunları listede göstermeyi sürdürse de her istekte denenmez."""
+    try:
+        data = json.loads(GEMINI_REMOVED_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    limit = time.time() - GEMINI_REMOVED_DAYS * 86400
+    return {k: v for k, v in data.items() if isinstance(v, (int, float)) and v > limit} if isinstance(data, dict) else {}
+
+
+def note_gemini_removed(name: str) -> None:
+    removed = gemini_removed()
+    if name and name not in removed:
+        try:
+            atomic_write_text(GEMINI_REMOVED_FILE, json.dumps({**removed, name: time.time()}))
+        except OSError:
+            pass
+
+
 def gemini_model_order(preferred: str = "auto", api_key: str = "") -> List[str]:
-    """Denenecek model sırası: (seçilen model) + son başarılı + keşfedilen tüm modeller + yedek liste."""
+    """Denenecek model sırası: (seçilen model) + son başarılı + keşfedilen tüm modeller + yedek liste. Kaldırılmış
+    modeller atlanır (hepsi kaldırılmış görünüyorsa atlanmaz)."""
     order: List[str] = []
     head = [preferred] if preferred and preferred != "auto" else []
     for name in head + list(_GEMINI_LAST_GOOD) + gemini_models(api_key) + GEMINI_FALLBACK_MODELS:
-        if name and name not in order:
+        if name and name not in order and not cloud_models.closed("gemini", name):
             order.append(name)
-    return order
+    removed = gemini_removed()
+    return [name for name in order if name not in removed] or order
 
 
 def save_provider_config(cfg: ProviderConfig) -> None:
@@ -388,20 +442,17 @@ def test_gemini_connection(api_key: str, model: str = "auto") -> Tuple[bool, int
     return False, 0, f"Hiçbir model yanıt vermedi ({last})."
 
 
-def test_openai_connection(api_key: str, model: str = "gpt-4o-mini") -> Tuple[bool, int, str]:
+def test_openai_connection(api_key: str, model: str = "") -> Tuple[bool, int, str]:
     """OpenAI API bağlantısını test eder."""
     if not api_key:
         return False, 0, "OpenAI API anahtarı girilmedi."
 
+    model = cloud_models.current("openai", model)
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    payload = {
-        "model": model,
-        "messages": [{"role": "user", "content": "ping"}],
-        "max_tokens": 5,
-    }
+    payload = {"model": model, "messages": [{"role": "user", "content": "ping"}], **cloud_models.openai_options(model, 64)}
     t0 = time.monotonic()
     try:
-        resp = requests.post("https://api.openai.com/v1/chat/completions", headers=headers, json=payload, timeout=8)
+        resp = cloud_request.post(OPENAI_URL, headers, payload, timeout=15)
         latency = int((time.monotonic() - t0) * 1000)
         if resp.status_code == 200:
             return True, latency, f"Bağlantı Başarılı ({latency} ms) — {model} Hazır"
@@ -411,27 +462,20 @@ def test_openai_connection(api_key: str, model: str = "gpt-4o-mini") -> Tuple[bo
         return False, 0, f"Bağlantı hatası: {e}"
 
 
-def test_anthropic_connection(api_key: str, model: str = "claude-3-5-haiku-20241022") -> Tuple[bool, int, str]:
+def test_anthropic_connection(api_key: str, model: str = "") -> Tuple[bool, int, str]:
     """Anthropic (Claude) API bağlantısını test eder."""
     if not api_key:
         return False, 0, "Anthropic API anahtarı girilmedi."
 
-    headers = {
-        "x-api-key": api_key,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-    }
-    payload = {
-        "model": model,
-        "max_tokens": 10,
-        "messages": [{"role": "user", "content": "ping"}],
-    }
+    model = cloud_models.current("anthropic", model)
+    payload = {"model": model, "max_tokens": 64, "messages": [{"role": "user", "content": "ping"}],
+               **cloud_models.claude_options(model)}
     t0 = time.monotonic()
     try:
-        resp = requests.post("https://api.anthropic.com/v1/messages", headers=headers, json=payload, timeout=8)
+        resp = cloud_request.post(ANTHROPIC_URL, claude_headers(api_key), payload, timeout=15)
         latency = int((time.monotonic() - t0) * 1000)
         if resp.status_code == 200:
-            return True, latency, f"Bağlantı Başarılı ({latency} ms) — Claude Hazır"
+            return True, latency, f"Bağlantı Başarılı ({latency} ms) — {model} Hazır"
         else:
             return False, latency, f"Claude Hatası {resp.status_code}: {resp.text[:100]}"
     except Exception as e:
@@ -476,7 +520,7 @@ def test_ollama_service(host: str = "http://127.0.0.1:11434") -> Tuple[bool, Lis
             if models:
                 return True, models, f"Ollama Servisi Aktif ({latency} ms) — {len(models)} model yüklü"
             else:
-                return True, [], "Ollama açık ama model yok. Sağlayıcılar → Ollama'dan bir çeviri modeli indir."
+                return True, [], "Ollama açık ama model yok. Çeviri motorları → Ollama'dan bir çeviri modeli indir."
         else:
             return False, [], f"Ollama HTTP {resp.status_code} yanıtı verdi."
     except Exception:
@@ -542,6 +586,7 @@ def _legacy_model_status(kind: str) -> Dict[str, Any]:
     - Kaç dosya mevcut / eksik?
     - Toplam disk boyutu nedir?
     """
+    from engine_common import NLLB_MODEL_FILES, OPUS_MODEL_FILES
     if kind == "nllb":
         m_dir = resolve_model_dir("model_nllb")
         expected = NLLB_MODEL_FILES
@@ -601,7 +646,6 @@ def download_offline_model(
     OPUS veya NLLB modelini CTranslate2 biçiminde (PyTorch gerektirmez) Hugging Face'ten sabit bir sürümden indirir.
     Her dosyanın boyutu ve SHA-256'sı doğrulanır; uymayan dosya kurulmaz.
     """
-    import hashlib
     from engine_common import CT2_MODELS, ct2_model_url
     kind = "nllb" if kind == "nllb" else "opus"
     spec = CT2_MODELS[kind]
@@ -612,28 +656,16 @@ def download_offline_model(
     log(f"{spec['label']} modeli indiriliyor (CTranslate2, {total_bytes / (1024 * 1024):.0f} MB) → {m_dir}")
     for idx, (name, (size, sha)) in enumerate(spec["files"].items(), 1):
         target = m_dir / name
-        if target.is_file() and target.stat().st_size == size:
+        if download.verified(target, sha, size):
             done_bytes += size
             continue
-        part = target.with_suffix(target.suffix + ".part")
-        hasher = hashlib.sha256()
         log(f"[{idx}/{len(spec['files'])}] {name} ({size / (1024 * 1024):.1f} MB)")
-        req = urllib.request.Request(ct2_model_url(kind, name), headers={"User-Agent": "Capri-Downloader/1.0"})
-        got = 0
-        with urllib.request.urlopen(req, timeout=60) as resp, part.open("wb") as out:
-            while True:
-                chunk = resp.read(1 << 20)
-                if not chunk:
-                    break
-                out.write(chunk)
-                hasher.update(chunk)
-                got += len(chunk)
-                if progress_callback and total_bytes:
-                    progress_callback((done_bytes + got) >> 20, max(1, total_bytes >> 20), f"İndiriliyor: {name}")
-        if got != size or hasher.hexdigest() != sha:
-            part.unlink(missing_ok=True)
-            raise RuntimeError(f"{name} doğrulanamadı (eksik ya da bozuk indi); kurulmadı. Tekrar dene.")
-        part.replace(target)
+
+        def report(got: int, _size: int, before: int = done_bytes, name: str = name) -> None:
+            if progress_callback:
+                progress_callback((before + got) >> 20, max(1, total_bytes >> 20), f"İndiriliyor: {name}")
+
+        download.fetch(ct2_model_url(kind, name), target, sha, size, label=name, progress=report)
         done_bytes += size
     log(f"{spec['label']} modeli hazır.")
     return True
@@ -653,8 +685,61 @@ def send_to_recycle_bin(path: Path) -> bool:
     return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not Path(path).exists()
 
 
+OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+
+
+def claude_headers(key: str) -> Dict[str, str]:
+    return {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
+
+
+def openai_payload(model: str, system: str, user: str, max_tokens: Optional[int] = None, json_mode: bool = True) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {"model": model, "messages": [{"role": "system", "content": system},
+                                                            {"role": "user", "content": user}],
+                               **cloud_models.openai_options(model, max_tokens)}
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    return payload
+
+
+def claude_payload(model: str, system: str, user: str, max_tokens: int = 16000) -> Dict[str, Any]:
+    return {"model": model, "max_tokens": max_tokens, "system": system,
+            "messages": [{"role": "user", "content": user}], **cloud_models.claude_options(model)}
+
+
+def gemini_payload(model: str, system: str, user: str, thinking: bool = True) -> Dict[str, Any]:
+    """Çeviri isteği. thinking=False: model düşünme ayarını tanımadı, ayarsız gönderilir."""
+    return {
+        "contents": [{"parts": [{"text": f"{system}\n\n{user}"}]}],
+        "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json",
+                             **(cloud_models.gemini_options(model) if thinking else {})},
+        "safetySettings": [{"category": f"HARM_CATEGORY_{name}", "threshold": "BLOCK_NONE"} for name in (
+            "HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT", "CIVIC_INTEGRITY")],
+    }
+
+
+def _openai_text(cfg: ProviderConfig, system: str, user: str, timeout: float, max_tokens: Optional[int] = None,
+                 json_mode: bool = True) -> str:
+    """OpenAI'dan ham metin yanıtı; başarısızlıkta CloudError."""
+    payload = openai_payload(cloud_models.current("openai", cfg.openai_model), system, user, max_tokens, json_mode)
+    resp = cloud_request.post(OPENAI_URL, {"Authorization": f"Bearer {cfg.openai_key}"}, payload, timeout)
+    cloud_request.check(resp, "OpenAI")
+    return cloud_providers.message_text(resp.json(), "OpenAI")
+
+
+def _claude_text(cfg: ProviderConfig, system: str, user: str, timeout: float, max_tokens: int = 16000) -> str:
+    """Claude'dan ham metin yanıtı. Yanıt düşünme bölümüyle başlayabilir: yalnızca metin bölümleri okunur."""
+    payload = claude_payload(cloud_models.current("anthropic", cfg.anthropic_model), system, user, max_tokens)
+    resp = cloud_request.post(ANTHROPIC_URL, claude_headers(cfg.anthropic_key), payload, timeout)
+    cloud_request.check(resp, "Claude")
+    data = resp.json()
+    text = "".join(part.get("text", "") for part in data.get("content") or [] if part.get("type", "text") == "text")
+    if data.get("stop_reason") == "refusal":
+        raise cloud_request.CloudError("Claude bu metni içerik kuralı nedeniyle çevirmedi.", "blocked")
+    return text
+
+
 LLM_PROVIDERS = ("gemini", "openai", "anthropic", "ollama", *cloud_providers.CHAT_PROVIDERS)
-CLOUD_TRANSLATE_IDS = cloud_providers.TRANSLATE_IDS
 
 
 def llm_complete(provider: str, system: str, user: str, cfg: Optional[ProviderConfig] = None,
@@ -670,8 +755,8 @@ def llm_complete(provider: str, system: str, user: str, cfg: Optional[ProviderCo
                                      0.2, min(max_tokens, 4096), 900, response_format={"type": "json_object"},
                                      chat_template_kwargs={"enable_thinking": False})
     if provider == "gemini":
-        key = next(iter(cfg.gemini_keys), "")
-        if not key:
+        keys = [k for k in cfg.gemini_keys if k]
+        if not keys:
             raise RuntimeError("Gemini API anahtarı yok.")
         payload = {
             "contents": [{"parts": [{"text": f"{system}\n\n{user}"}]}],
@@ -680,27 +765,21 @@ def llm_complete(provider: str, system: str, user: str, cfg: Optional[ProviderCo
                 "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH",
                 "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")],
         }
-        ok, text = _gemini_hedged(gemini_model_order(cfg.gemini_model, key), key, payload, raw=True)
-        if not ok:
-            raise RuntimeError(f"Gemini: {text}")
-        return text
+        # Uzun istek: ikinci model erkenden devreye girip kotayı iki kez harcamasın; içerik filtresine takılan paket de
+        # bütün modellerde denenmesin. Kotası dolan ya da reddedilen anahtardan sonrakine geçilir.
+        text = ""
+        for key in keys:
+            ok, text = _gemini_hedged(gemini_model_order(cfg.gemini_model, key)[:LONG_MODELS], key, payload, raw=True,
+                                      hedge=LONG_HEDGE_DELAY, timeout=90, total=180)
+            if ok:
+                return text
+            if not re.search(r"HTTP (?:429|401|403)", text):
+                break
+        raise RuntimeError(f"Gemini: {text}")
     if provider == "openai":
-        resp = requests.post(OPENAI_URL, timeout=180, headers={"Authorization": f"Bearer {cfg.openai_key}"}, json={
-            "model": cfg.openai_model or "gpt-4o-mini", "temperature": 0.2, "max_tokens": max_tokens,
-            "response_format": {"type": "json_object"},
-            "messages": [{"role": "system", "content": system + '\nYanıtı {"items": [...]} nesnesi olarak ver.'},
-                         {"role": "user", "content": user}]})
-        if resp.status_code != 200:
-            raise RuntimeError(f"OpenAI HTTP {resp.status_code}: {resp.text[:160]}")
-        return resp.json()["choices"][0]["message"]["content"]
+        return _openai_text(cfg, system + '\nYanıtı {"items": [...]} nesnesi olarak ver.', user, 180, max_tokens)
     if provider == "anthropic":
-        resp = requests.post(ANTHROPIC_URL, timeout=180, headers={
-            "x-api-key": cfg.anthropic_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-            json={"model": cfg.anthropic_model or "claude-3-5-haiku-20241022", "max_tokens": max_tokens,
-                  "temperature": 0.2, "system": system, "messages": [{"role": "user", "content": user}]})
-        if resp.status_code != 200:
-            raise RuntimeError(f"Claude HTTP {resp.status_code}: {resp.text[:160]}")
-        return "".join(part.get("text", "") for part in resp.json().get("content", []))
+        return _claude_text(cfg, system, user, 180, max(max_tokens, 16000))      # düşünme de bu sınırdan harcar
     if provider in cloud_providers.CHAT_PROVIDERS:
         return cloud_providers.chat(cfg, provider, system + '\nYanıtı {"items": [...]} nesnesi olarak ver.', user,
                                     max_tokens=max_tokens)
@@ -782,22 +861,28 @@ def compact_offline_model(kind: str, log: Callable[[str], None] = print) -> Dict
 
 GEMINI_HEDGE_DELAY = 2.5   # sn: ilk model bu sürede yanıt vermezse sıradaki de paralel denenir
 GEMINI_MAX_PARALLEL = 3
+LONG_HEDGE_DELAY = 25.0    # çok satırlı istek (kalite editörü): olağan yanıt süresi 5–15 sn
+LONG_MODELS = 5            # çok satırlı istekte denenecek en çok model
 
 
-def _gemini_hedged(models: List[str], key: str, payload: Dict[str, Any], raw: bool = False) -> Tuple[bool, str]:
+def _gemini_hedged(models: List[str], key: str, payload: Dict[str, Any], raw: bool = False, hedge: Optional[float] = None,
+                   timeout: float = 30, total: float = 60) -> Tuple[bool, str]:
     """
-    Modelleri sırayla dener; yavaş kalan model beklenirken sıradakini de paralel başlatır
+    Modelleri sırayla dener; hedge saniyede yanıt vermeyen model beklenirken sıradakini de paralel başlatır
     ve ilk başarılı yanıtı döndürür. (başarı, metin_veya_hata) döner.
     """
+    hedge = GEMINI_HEDGE_DELAY if hedge is None else hedge
     import concurrent.futures as cf
 
     def one(name: str) -> Tuple[bool, str, bool]:
         try:
             resp = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent",
-                                 headers={"x-goog-api-key": key}, json=payload, timeout=30)
+                                 headers={"x-goog-api-key": key}, json=payload, timeout=timeout)
         except Exception as e:
             return False, f"{name}: {e.__class__.__name__}", False
         if resp.status_code != 200:
+            if resp.status_code == 404:
+                note_gemini_removed(name)
             return False, f"{name}: HTTP {resp.status_code}", resp.status_code in (401, 403)
         try:
             text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
@@ -820,10 +905,10 @@ def _gemini_hedged(models: List[str], key: str, payload: Dict[str, Any], raw: bo
         return bool(name)
 
     launch()
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + total
     try:
         while pending and time.monotonic() < deadline:
-            done, _ = cf.wait(list(pending), timeout=GEMINI_HEDGE_DELAY, return_when=cf.FIRST_COMPLETED)
+            done, _ = cf.wait(list(pending), timeout=hedge, return_when=cf.FIRST_COMPLETED)
             if not done:
                 if len(pending) < GEMINI_MAX_PARALLEL:
                     launch()  # yavaş model: beklemeye devam ederken sıradakini de dene
@@ -869,6 +954,16 @@ def release_offline_engines() -> None:
                 pass
         _OFFLINE_ENGINES.clear()
 
+def _single_result(label: str, started: float, ask: Callable[[], str]) -> Tuple[bool, str, int]:
+    """Tek metinlik isteğin (başarı, çeviri ya da hata, gecikme) sonucu."""
+    try:
+        text = ask().strip()
+    except Exception as e:
+        return False, f"{label} Hatası: {e}", int((time.monotonic() - started) * 1000)
+    latency = int((time.monotonic() - started) * 1000)
+    return (True, text, latency) if text else (False, f"{label} boş yanıt verdi.", latency)
+
+
 def translate_single_text(
     text: str,
     provider_id: str,
@@ -895,10 +990,10 @@ def translate_single_text(
 
     # 1. Google Gemini
     if p_id == "gemini":
-        from engine_renpy import load_gemini_api_key
+        from gemini_translate import load_gemini_api_key
         key = cfg.gemini_keys[0] if cfg.gemini_keys else load_gemini_api_key()
         if not key:
-            return False, "Gemini API Anahtarı bulunamadı! 'API ve Ajanlar' sekmesinden ekleyin.", 0
+            return False, "Gemini API Anahtarı bulunamadı! Çeviri motorları sayfasından ekleyin.", 0
 
         nsfw_prompt = " Argo ve yetişkin sahneleri sansürsüz, doğal günlük konuşma diliyle çevir." if nsfw_mode else ""
         source_name = "the source language (detect it)" if source_lang == "auto" else source_lang
@@ -922,54 +1017,17 @@ def translate_single_text(
         if not cfg.openai_key:
             return False, "OpenAI API Anahtarı girilmedi.", 0
 
-        headers = {"Authorization": f"Bearer {cfg.openai_key}", "Content-Type": "application/json"}
         nsfw_prompt = " Argo ve yetişkin diyalogları sansürsüz, doğal aktar." if nsfw_mode else ""
         system = f"You are a professional video game translator. Translate from {source_lang} to {target_lang}. Return ONLY the direct translation of the sentence.{nsfw_prompt}"
-        payload = {
-            "model": cfg.openai_model or "gpt-4o-mini",
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": text},
-            ],
-            "temperature": 0.3,
-            "max_tokens": max_tokens,
-        }
-        try:
-            resp = requests.post("https://api.openai.com/v1/chat/completions", headers=headers, json=payload, timeout=12)
-            lat = int((time.monotonic() - t0) * 1000)
-            if resp.status_code == 200:
-                res = resp.json()["choices"][0]["message"]["content"].strip()
-                return True, res, lat
-            return False, f"OpenAI Hatası {resp.status_code}: {resp.text[:120]}", lat
-        except Exception as e:
-            return False, f"OpenAI Hatası: {e}", 0
+        return _single_result("OpenAI", t0, lambda: _openai_text(cfg, system, text, 20, max_tokens, json_mode=False))
 
     # 3. Anthropic (Claude)
     elif p_id == "anthropic":
         if not cfg.anthropic_key:
             return False, "Anthropic API Anahtarı girilmedi.", 0
 
-        headers = {
-            "x-api-key": cfg.anthropic_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        }
         system = f"Translate this gaming text from {source_lang} to {target_lang}. Return ONLY the translation."
-        payload = {
-            "model": cfg.anthropic_model or "claude-3-5-haiku-20241022",
-            "max_tokens": max_tokens,
-            "system": system,
-            "messages": [{"role": "user", "content": text}],
-        }
-        try:
-            resp = requests.post("https://api.anthropic.com/v1/messages", headers=headers, json=payload, timeout=12)
-            lat = int((time.monotonic() - t0) * 1000)
-            if resp.status_code == 200:
-                res = resp.json()["content"][0]["text"].strip()
-                return True, res, lat
-            return False, f"Claude Hatası {resp.status_code}: {resp.text[:120]}", lat
-        except Exception as e:
-            return False, f"Claude Hatası: {e}", 0
+        return _single_result("Claude", t0, lambda: _claude_text(cfg, system, text, 20, max(max_tokens, 2048)))
 
     # 4. DeepL
     elif p_id == "deepl":
@@ -1031,7 +1089,7 @@ def translate_single_text(
     elif p_id == "opus":
         status = get_offline_model_status("opus")
         if not status["is_ready"]:
-            return False, f"OPUS modeli eksik ({status['present_count']}/{status['total_files']} dosya). 'Yerel Modeller' sekmesinden indirin.", 0
+            return False, f"OPUS modeli eksik ({status['present_count']}/{status['total_files']} dosya). Yerel Modeller sayfasından indirin.", 0
         try:
             engine = _offline_engine("opus", log)
             lines = text.split("\n")
@@ -1046,7 +1104,7 @@ def translate_single_text(
     elif p_id == "nllb":
         status = get_offline_model_status("nllb")
         if not status["is_ready"]:
-            return False, f"NLLB-200 modeli eksik ({status['present_count']}/{status['total_files']} dosya). 'Yerel Modeller' sekmesinden indirin.", 0
+            return False, f"NLLB-200 modeli eksik ({status['present_count']}/{status['total_files']} dosya). Yerel Modeller sayfasından indirin.", 0
         try:
             engine = _offline_engine("nllb", log)
             lines = text.split("\n")
@@ -1065,13 +1123,12 @@ def translate_single_text(
 # BULUT SAĞLAYICILARIYLA TOPLU (TAM OYUN) ÇEVİRİ — OpenAI / Claude / DeepL
 # ─────────────────────────────────────────────────────────────
 
-OPENAI_URL = "https://api.openai.com/v1/chat/completions"
-ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 DEEPL_URLS = {"free": "https://api-free.deepl.com/v2/translate", "pro": "https://api.deepl.com/v2/translate"}
 CLOUD_FLUSH_INTERVAL = 5.0
 # Bulut sağlayıcısına aynı anda giden en çok istek. Kendi sunucun (LM Studio, vLLM) çoğunlukla tek isteği işler;
 # ücretsiz kotası dakikada birkaç istek olanlarda fazlası yalnızca hız sınırına takılır.
 CLOUD_PARALLEL = 3
+REJECT_LIMIT = 3           # ilk partiler üst üste reddedilirse (ör. isteği tanımayan model) kalanlar denenmez
 _CLOUD_PARALLEL_OF = {"custom": 1, "groq": 2, "cerebras": 2}
 
 
@@ -1107,37 +1164,8 @@ def _parse_json_list(raw: str) -> Optional[List[Any]]:
 
 
 def _llm_batch(provider: str, items: List[str], system: str, cfg: ProviderConfig) -> Optional[List[str]]:
-    user = "Çevrilecek liste:\n" + json.dumps(items, ensure_ascii=False)
-    if provider == "openai":
-        resp = requests.post(OPENAI_URL, timeout=120, headers={"Authorization": f"Bearer {cfg.openai_key}"}, json={
-            "model": cfg.openai_model or "gpt-4o-mini",
-            "temperature": 0.2,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system + '\nYanıtı {"translations": [...]} biçiminde bir JSON nesnesi olarak ver.'},
-                {"role": "user", "content": user},
-            ],
-        })
-        if resp.status_code != 200:
-            raise RuntimeError(f"OpenAI HTTP {resp.status_code}: {resp.text[:160]}")
-        raw = resp.json()["choices"][0]["message"]["content"]
-    else:
-        resp = requests.post(ANTHROPIC_URL, timeout=120, headers={
-            "x-api-key": cfg.anthropic_key, "anthropic-version": "2023-06-01", "content-type": "application/json",
-        }, json={
-            "model": cfg.anthropic_model or "claude-3-5-haiku-20241022",
-            "max_tokens": 8192,
-            "temperature": 0.2,
-            "system": system,
-            "messages": [{"role": "user", "content": user}],
-        })
-        if resp.status_code != 200:
-            raise RuntimeError(f"Claude HTTP {resp.status_code}: {resp.text[:160]}")
-        raw = "".join(part.get("text", "") for part in resp.json().get("content", []))
-    parsed = _parse_json_list(raw)
-    if parsed is None or len(parsed) != len(items):
-        return None
-    return ["" if x is None else str(x) for x in parsed]
+    send = _openai_text if provider == "openai" else _claude_text
+    return batch_request.answers(send(cfg, system, batch_request.ask(items), 120), len(items))
 
 
 def _deepl_batch(items: List[str], target_lang: str, source_lang: str, cfg: ProviderConfig,
@@ -1165,8 +1193,7 @@ def _deepl_batch(items: List[str], target_lang: str, source_lang: str, cfg: Prov
         payload["source_lang"] = source_lang.split("-")[0].upper()
     url = DEEPL_URLS["free" if cfg.deepl_key.endswith(":fx") else "pro"]
     resp = requests.post(url, timeout=60, headers={"Authorization": f"DeepL-Auth-Key {cfg.deepl_key}"}, json=payload)
-    if resp.status_code != 200:
-        raise RuntimeError(f"DeepL HTTP {resp.status_code}: {resp.text[:160]}")
+    cloud_request.check(resp, "DeepL")
     return [unprotect(t["text"]) for t in resp.json()["translations"]]
 
 
@@ -1184,14 +1211,16 @@ def translate_with_cloud(
     failed_out: Optional[set] = None,
     extra_instruction: str = "",
     protected: Optional["re.Pattern"] = None,
-    speakers: Optional[Dict[str, str]] = None,
 ) -> int:
     """
-    speakers: {kaynak: konuşan karakter}; OpenAI/Claude talimatına partideki konuşmacılar not olarak eklenir.
     OpenAI, Claude veya DeepL ile satırları toplu çevirir ve `cache` sözlüğüne
     yazar. Geçersiz yanıt alınan satırlar kaynak metinle bırakılır, `failed_out`
     kümesine eklenir ve diske yazılmaz (sonraki çalıştırmada yeniden denenir).
+    Beklemekle düzelmeyen hatada (anahtar, bakiye, kota, kapanmış model) kalan partiler gönderilmez: çevrilen kısım
+    önbelleğe yazılır ve CloudError çağırana gider.
     protected: oyun motorunun etiket kuralı (verilmezse genel kural: CLOUD_PROTECTED).
+    Sohbet modellerinin talimatına her pakette o pakete düşen terimler, karakterler ve komşu satırlar eklenir
+    (translation_plan.brief).
     """
     if not missing:
         return 0
@@ -1205,12 +1234,21 @@ def translate_with_cloud(
         label = PROVIDER_DISPLAY_INFO[provider]["title"]
         if not key:
             raise RuntimeError(f"{label} API anahtarı girilmemiş.")
-    from languages import build_system_instruction, speaker_note
+    from languages import build_system_instruction
+    brief = translation_plan.current().brief
     system = build_system_instruction(target_lang, source_lang, game_engine)
     if extra_instruction:
         system += "\n\n" + extra_instruction
     failed = failed_out if failed_out is not None else set()
     batch_size = 50 if provider in ("deepl", *cloud_providers.MT_PROVIDERS) else 40
+    from engine_common import protected_content_valid
+    kept = placeholders_valid if protected is None else partial(protected_content_valid, pattern=protected)
+    import half_price                                    # paylaşılan istek gövdeleri burada: karşılıklı içe aktarma
+    payload = openai_payload if provider == "openai" else claude_payload
+    missing = half_price.run(provider, missing, cache, cache_path, cfg, lambda items, model: payload(
+        model, system + brief.note(items, target_lang), batch_request.ask(items)), kept, target_lang, log)
+    if not missing:
+        return 0
     total, done, last_flush, rechecked = len(missing), 0, time.monotonic(), 0
     repaired = [0, 0]                      # bozulmuş sözcük: [yeniden istenen, düzelen]
     vocabulary = translation_check.Vocabulary((v for v in cache.values() if isinstance(v, str)), target_lang)
@@ -1221,11 +1259,27 @@ def translate_with_cloud(
         atomic_write_text(cache_path, json.dumps(data, ensure_ascii=False))
 
     reason_of: Dict[str, str] = {}          # çevrilemeyen satır → neden (translation_check.failure_summary)
+    again_note = ""                         # aynen dönen satırlar yeniden istenirken talimata eklenen not
+    halted = threading.Event()              # durduran hata ya da iptal: işçiler yeni istek göndermez
+    resume_at = [0.0]                       # sağlayıcı "şu kadar bekle" dedi: bütün işçiler o ana dek bekler
+
+    def pause(attempt: int, wait: Optional[float] = None) -> None:
+        delay = max(2 + attempt * 3, wait or 0)
+        if wait:
+            resume_at[0] = max(resume_at[0], time.monotonic() + wait)
+        if attempt < 2:                     # son denemeden sonra beklemenin anlamı yok
+            time.sleep(delay) if delay <= 8 else halted.wait(delay)
 
     def translate_items(items: List[str], why: List[str]) -> List[Optional[str]]:
         """Satırların çevirisi (geçersiz olan None). why[0]: son başarısızlığın nedeni (çağrı başına ayrı liste:
         partiler paralel çevrilir)."""
         for attempt in range(3):
+            hold = resume_at[0] - time.monotonic()
+            if hold > 0:
+                halted.wait(hold)
+            if halted.is_set():
+                why[0] = translation_check.NETWORK
+                break
             try:
                 if provider == "deepl":
                     result = _deepl_batch(items, target_lang, source_lang, cfg, protected)
@@ -1234,23 +1288,28 @@ def translate_with_cloud(
                                                       protected or CLOUD_PROTECTED)
                 elif provider in cloud_providers.CHAT_PROVIDERS:
                     result = cloud_providers.llm_batch(cfg, provider, items,
-                                                       system + speaker_note(items, speakers, target_lang))
+                                                       system + again_note + brief.note(items, target_lang))
                 else:
-                    result = _llm_batch(provider, items, system + speaker_note(items, speakers, target_lang), cfg)
+                    result = _llm_batch(provider, items, system + again_note + brief.note(items, target_lang), cfg)
                 if result is not None:
                     why[0] = ""          # önceki denemenin hız sınırı bu yanıtın nedeni sayılmasın
                     return list(result)
                 why[0] = translation_check.BAD_ANSWER
                 break  # satır sayısı uyuşmadı: bölerek dene
-            except RuntimeError as err:
-                if "HTTP 429" in str(err) or "HTTP 5" in str(err):
+            except cloud_request.CloudError as err:
+                if err.kind == "wait":
                     why[0] = translation_check.NETWORK
-                    time.sleep(2 + attempt * 3)
+                    pause(attempt, err.retry_after)
                     continue
+                if err.kind == "blocked":
+                    why[0] = translation_check.BLOCKED
+                    break  # içerik kuralına takılan satır bölünerek ayrışır
+                if err.stop:
+                    halted.set()
                 raise
             except requests.RequestException:
                 why[0] = translation_check.NETWORK
-                time.sleep(2 + attempt * 3)
+                pause(attempt)
         if why[0] == translation_check.NETWORK:
             return [None] * len(items)   # bağlantı hatasında bölmek işe yaramaz; sondaki küçük partili tur yeniden ister
         if len(items) > 1:
@@ -1263,12 +1322,6 @@ def translate_with_cloud(
         why = [""]
         return translate_items(chunk, why), why[0]
 
-    def kept(src: str, tr: str) -> bool:
-        """Yer tutucular / motor etiketleri aynen korunmuş mu."""
-        if protected is None:
-            return placeholders_valid(src, tr)
-        return collections.Counter(protected.findall(src)) == collections.Counter(protected.findall(tr))
-
     def run(chunk: List[str], answer: Optional[Tuple[List[Optional[str]], str]] = None) -> None:
         """Bir partiyi denetler, gerekirse yeniden ister ve sonucu önbelleğe (geçersizse failed'a, nedeniyle) yazar.
         Ana iş parçacığında çalışır (sözcük dağarcığı ve önbellek ortak). RuntimeError (ör. anahtar reddi) çağırana
@@ -1279,8 +1332,9 @@ def translate_with_cloud(
         last = [""]
         # Boş, yer tutucusu bozuk ya da başka dile / alfabeye kaymış satırlar bir kez daha istenir (modelin ikinci
         # yanıtı çoğunlukla düzgündür)
-        # (bağlantı hatasında hemen yeniden sorulmaz: sondaki küçük partili tur ister)
-        suspect = [k for k, (src, tr) in enumerate(zip(chunk, results)) if why.get(k) != translation_check.NETWORK
+        # (bağlantı hatasında hemen yeniden sorulmaz: sondaki küçük partili tur ister; içerik kuralına takılan da)
+        suspect = [k for k, (src, tr) in enumerate(zip(chunk, results))
+                   if why.get(k) not in (translation_check.NETWORK, translation_check.BLOCKED)
                    and (not (tr and kept(src, tr)) or translation_check.problem(src, tr, target_lang))]
         if suspect:
             rechecked += len(suspect)
@@ -1289,7 +1343,7 @@ def translate_with_cloud(
                 ok = tr and kept(chunk[k], tr) and translation_check.acceptable_retry(chunk[k], tr, target_lang)
                 if not ok:
                     why[k] = (translation_check.CHECK if tr and kept(chunk[k], tr) else translation_check.TAGS if tr
-                              else why.get(k) or last[0] or translation_check.BAD_ANSWER)
+                              else last[0] or why.get(k) or translation_check.BAD_ANSWER)
                 results[k] = tr if ok else None
         # Bozulmuş sözcüklü satırlar ("yutiyor", "kötü mi") bir kez daha istenir; daha az bozuk olan alınır
         odd = [k for k, (src, tr) in enumerate(zip(chunk, results))
@@ -1325,15 +1379,25 @@ def translate_with_cloud(
             last_flush = time.monotonic()
         log(f"{label} Çevrildi: {done}/{total}")
         if progress:
-            try:
-                progress(done, total)
-            except BaseException:
-                flush()  # iptalde ilerleme kaybolmasın
-                raise
+            progress(done, total)
 
-    def run_all(parts: List[List[str]], on_done: Callable[[List[str]], None], stop_on_error: bool = False) -> None:
+    def answer_of(future: Any) -> Tuple[List[Optional[str]], str]:
+        """İşçinin yanıtı. Uzun beklemede (hız sınırı) ara ara `progress` çağrılır: "Durdur" beklemenin bitmesini
+        beklemez."""
+        while True:
+            try:
+                return future.result(timeout=2)
+            except TimeoutError:
+                if future.done():
+                    raise
+                if progress:
+                    progress(done, total)
+
+    def run_all(parts: List[List[str]], on_done: Callable[[List[str]], None]) -> None:
         """Partileri çevirir. İstekler paralel gider; denetim, yeniden sorma ve önbelleğe yazma sırayla burada
-        yapılır. stop_on_error: anahtar / kota hatasında kalan partiler gönderilmez (RuntimeError çağırana gider)."""
+        yapılır. Beklemekle düzelmeyen hatada ya da hiçbir satır çevrilemeden üst üste REJECT_LIMIT parti
+        reddedilince kalan partiler gönderilmez (hata çağırana gider)."""
+        rejected = 0
         workers = min(cloud_parallel(provider), len(parts))
         pool = None
         if workers > 1:
@@ -1343,13 +1407,18 @@ def translate_with_cloud(
             answers = [pool.submit(first_answer, part) for part in parts] if pool else [None] * len(parts)
             for part, future in zip(parts, answers):
                 try:
-                    run(part, future.result() if future is not None else None)
+                    run(part, answer_of(future) if future is not None else None)
+                    rejected = -len(parts)           # yanıt alındı: tek tük reddedilen parti işi durdurmaz
                 except RuntimeError as err:
-                    if stop_on_error:
+                    rejected += 1
+                    if getattr(err, "stop", False) or rejected >= REJECT_LIMIT:
                         raise
                     log(f"Uyarı: {err}")
                     fail_all(part)
                 on_done(part)
+        except BaseException:
+            halted.set()
+            raise
         finally:
             if pool:
                 pool.shutdown(wait=False, cancel_futures=True)   # iptalde sıradaki partiler gönderilmez
@@ -1357,19 +1426,40 @@ def translate_with_cloud(
     chunks = [missing[i:i + batch_size] for i in range(0, total, batch_size)]
     if min(cloud_parallel(provider), len(chunks)) > 1:
         log(f"Paralel mod: {min(cloud_parallel(provider), len(chunks))} istek aynı anda.")
-    run_all(chunks, after)
+    try:
+        run_all(chunks, after)
+    except BaseException:
+        flush()                                  # iptal, kota, anahtar: çevrilen kısım kaybolmasın
+        raise
     # İlk turda düşen satırlar (geçici ağ hatası, partiyi bozan tek satır) küçük partilerle bir kez daha istenir.
-    retry = [s for s in dict.fromkeys(missing) if s in failed][:translation_check.RETRY_LIMIT]
+    # İçerik kuralına takılan satır yine takılır: istenmez.
+    retry = [s for s in dict.fromkeys(missing)
+             if s in failed and reason_of.get(s) != translation_check.BLOCKED][:translation_check.RETRY_LIMIT]
     if retry:
         log(f"{len(retry)} satır ilk denemede çevrilemedi; küçük partilerle bir kez daha deneniyor…")
         try:
             step = translation_check.RETRY_BATCH
-            run_all([retry[i:i + step] for i in range(0, len(retry), step)], lambda part: None, stop_on_error=True)
+            run_all([retry[i:i + step] for i in range(0, len(retry), step)], lambda part: None)
         except RuntimeError as err:   # anahtar / kota sorunu: kalanlar bir sonraki çalıştırmada denenir
             log(f"Yeniden deneme durdu ({err}).")
         finally:
             flush()
         log(f"Yeniden deneme: {sum(1 for s in retry if s not in failed)}/{len(retry)} satır kurtarıldı.")
+    # Aynen dönen sıradan satırlar ("Several hours later…") bir kez daha istenir; çeviri servisleri (DeepL, Google…)
+    # aynı satıra hep aynı yanıtı verdiği için yalnızca sohbet modellerinden
+    again = unchanged.untranslated(missing, cache, target_lang, failed) \
+        if provider not in ("deepl", *cloud_providers.MT_PROVIDERS) and not halted.is_set() else []
+    if again:
+        log(f"{len(again)} satır çevrilmeden geri geldi; bir kez daha isteniyor…")
+        again_note = unchanged.retry_note(target_lang)
+        try:
+            run_all([again[i:i + batch_size] for i in range(0, len(again), batch_size)], lambda part: None)
+        except RuntimeError as err:
+            log(f"Yeniden deneme durdu ({err}).")
+        finally:
+            failed.difference_update(again)      # ikinci yanıt alınamasa da ilki geçerliydi
+            flush()
+        log(f"Çevrilmeden gelen {len(again)} satırdan {sum(cache.get(s) != s for s in again)} tanesi çevrildi.")
     translation_check.keep_reasons(failed, reason_of)
     if rechecked:
         log(f"Denetim: başka dile ya da alfabeye kayan {rechecked} satır yeniden istendi.")

@@ -7,6 +7,8 @@ import types
 import pytest
 
 import app_modern
+import download
+import user_errors
 import engine_common
 import gpu_runtime
 import providers
@@ -28,7 +30,7 @@ def test_status_prefers_ct2_then_legacy_then_missing(tmp_path, monkeypatch):
     assert not st["is_ready"] and st["backend"] == "ct2" and "model.bin" in st["missing_files"]
     legacy = tmp_path / "model"                                      # eski PyTorch modeli kurulu
     legacy.mkdir()
-    for name, size in providers.OPUS_MODEL_FILES.items():
+    for name, size in engine_common.OPUS_MODEL_FILES.items():
         with open(legacy / name, "wb") as f:
             f.truncate(size)
     st = providers.get_offline_model_status("opus")
@@ -46,12 +48,12 @@ def test_download_verifies_sha256(tmp_path, monkeypatch):
     files, spec = _fake_spec(tmp_path, monkeypatch)
     served = dict(files)
 
-    def fake_urlopen(req, timeout=60):
-        name = req.full_url.rsplit("/", 1)[1]
-        assert "/resolve/abc/" in req.full_url                       # sabit sürümden indirilir
+    def fake_open(url, timeout=60):
+        name = url.rsplit("/", 1)[1]
+        assert "/resolve/abc/" in url                       # sabit sürümden indirilir
         return io.BytesIO(served[name])
 
-    monkeypatch.setattr(providers.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(download, "open_url", fake_open)
     assert providers.download_offline_model("opus", log=lambda m: None)
     assert providers.get_offline_model_status("opus")["is_ready"]
 
@@ -158,7 +160,7 @@ def test_ct2_model_without_runtime_gives_clear_error(tmp_path, monkeypatch):
     monkeypatch.setattr(app_modern.prov, "get_offline_model_status",
                         lambda kind: {"is_ready": True, "backend": "ct2", "present_count": 5, "total_files": 5})
     monkeypatch.setattr(gpu_runtime, "ct2_ready", lambda: False)
-    with pytest.raises(app_modern.UserError, match="çalışma ortamı"):
+    with pytest.raises(user_errors.UserError, match="çalışma ortamı"):
         bridge._check_model_ready(None)
     monkeypatch.setattr(gpu_runtime, "ct2_ready", lambda: True)
     monkeypatch.setattr(gpu_runtime, "ready", lambda: False)          # CT2 modeli PyTorch istemez

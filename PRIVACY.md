@@ -11,10 +11,15 @@ günlükler bilgisayarında, uygulama klasöründe kalır. API anahtarları Wind
 | Açılışta güncelleme kontrolü (kapatılabilir) | GitHub | Standart istek; kişisel veri yok |
 | Oyun eklenince kapak görseli ararken | Steam | Oyunun adı veya Steam numarası |
 | Ollama kullanırken | Ayarladığın Ollama adresi (varsayılan: kendi bilgisayarın) | Çevrilecek metinler |
-| Yerel model veya ortam indirirken (onayınla) | Hugging Face, PyTorch, PyPI | Standart indirme isteği |
-| BepInEx, repak veya retoc kurarken (onayınla) | GitHub | Standart indirme isteği |
+| Yerel model, yazı okuyucu (PP-OCR) veya ortam indirirken (onayınla) | Hugging Face, PyTorch, PyPI | Standart indirme isteği |
+| BepInEx, repak, retoc veya yerel model sunucusu kurarken (onayınla) | GitHub | Standart indirme isteği |
+| Oyunun fontunda hedef dilin harfleri yoksa yedek font alırken | GitHub | Standart indirme isteği |
 
 Bulut motorlarına gönderilen metinler o sağlayıcının kendi gizlilik koşullarına tabidir. OPUS-MT ve NLLB gibi yerel
-modellerle çeviri yaparken metinler bilgisayarından çıkmaz.
+modellerle çeviri yaparken metinler bilgisayarından çıkmaz. Ekran çevirisinde ekran görüntüsü hiçbir yere gönderilmez:
+yazı bilgisayarında okunur, yalnızca okunan metin seçtiğin çeviri motoruna gider.
+
+API anahtarları kaydedildikten sonra arayüzde, günlükte ve tanılama dosyasında yalnızca maskeli görünür. Capri'yi
+kaldırırken anahtarları da silmek için: [Kaldırma](README.md#kaldırma).
 
 Otomatik oyun tarama yalnızca bilgisayarında çalışır ve taranan klasörler hiçbir yere gönderilmez.

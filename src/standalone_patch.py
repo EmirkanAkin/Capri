@@ -9,12 +9,13 @@ yamanın eklediği dosyaları siler.
 from __future__ import annotations
 
 import filecmp
-import json
 import re
 import zipfile
 from pathlib import Path
 from typing import Callable, Iterable, List, Optional, Tuple
 
+from backup_system import read_manifest
+from fileio import safe_rel
 
 LogFn = Callable[[str], None]
 Entry = Tuple[str, str]          # ("~" değişen | "+" eklenen, oyuna göre göreli yol, "/" ile)
@@ -22,9 +23,8 @@ SKIP_DIRS = ("_capri_backups", "_omnitrans_backups", "_turkish_backups", "_capri
 
 
 def _safe_rel(rel: str) -> bool:
-    parts = rel.replace("\\", "/").split("/")
-    return bool(rel) and not rel.startswith(("/", "\\")) and ":" not in rel and ".." not in parts \
-        and parts[0] not in SKIP_DIRS
+    clean = safe_rel(rel)
+    return clean is not None and clean.split("/")[0] not in SKIP_DIRS
 
 
 def from_backups(game_root: Path, backup_dirs: Iterable[Path]) -> List[Entry]:
@@ -35,18 +35,18 @@ def from_backups(game_root: Path, backup_dirs: Iterable[Path]) -> List[Entry]:
     created: dict = {}
     for backup_dir in backup_dirs:
         try:
-            manifest = json.loads((Path(backup_dir) / "manifest.json").read_text(encoding="utf-8"))
+            manifest = read_manifest(backup_dir)
         except (OSError, ValueError):
             continue
-        for item in manifest.get("files") or []:
-            rel = item.get("rel_path", "")
-            original.setdefault(rel, Path(backup_dir) / rel)
-        for rel in manifest.get("created") or []:
+        for item in manifest["files"]:
+            original.setdefault(item["rel_path"], Path(backup_dir) / item["rel_path"])
+        for rel in manifest["created"]:
             created.setdefault(rel, True)
     out: List[Entry] = []
     for rel, copy in original.items():
         path = game_root / rel
-        if _safe_rel(rel) and rel not in created and path.is_file()                 and not (copy.is_file() and filecmp.cmp(path, copy, shallow=False)):
+        if _safe_rel(rel) and rel not in created and path.is_file() \
+                and not (copy.is_file() and filecmp.cmp(path, copy, shallow=False)):
             out.append(("~", rel))
     out += [("+", rel) for rel in created if _safe_rel(rel) and (game_root / rel).is_file()]
     return out

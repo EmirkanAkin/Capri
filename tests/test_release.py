@@ -2,12 +2,18 @@
 Testler: şifreli RPG Maker arşivleri, Unreal PAK araç kurulumu, yerel GPU çalışma ortamı,
 paketlenmiş exe yolları ve Capri adına geçiş.
 """
+import hashlib
+import io
 import json
 import zipfile
 
 import pytest
 
 import app_modern
+import download
+import patch_sharing
+import startup
+import user_errors
 from test_app import make_bridge, run_sync
 from test_roadmap import _vxace_game
 
@@ -218,7 +224,6 @@ def test_unreal_pak_install_prompt_translate_and_mod_pak(tmp_path, monkeypatch, 
     loc.read(str(staged))
     assert {e.translation for ns in loc for e in ns} == {"TR(Start Game)", "TR(Open the gate)"}
     assert (paks / "pakchunk0-Windows.pak").read_bytes() == b"PAK", "oyunun paketi değişmemeli"
-    assert unreal_pak.remove_mod(root, log=lambda s: None) and not mod.exists()
 
 
 def test_unreal_pak_encrypted_needs_aes_key(tmp_path, monkeypatch, fake_ollama):
@@ -246,27 +251,11 @@ def test_unreal_pak_encrypted_needs_aes_key(tmp_path, monkeypatch, fake_ollama):
     assert [key for cmd, key in fake.calls if cmd == "unpack"] == ["0xABC"]
 
 
-def test_repak_asset_selection(monkeypatch):
-    import unreal_pak
-
-    class Resp:
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return {"tag_name": "v0.2.3", "assets": [
-                {"name": "repak_cli-x86_64-unknown-linux-gnu.tar.xz", "browser_download_url": "L", "size": 1},
-                {"name": "repak_cli-x86_64-pc-windows-msvc.msi", "browser_download_url": "M", "size": 1},
-                {"name": "repak_cli-x86_64-pc-windows-msvc.zip", "browser_download_url": "W", "size": 2022374}]}
-
-    monkeypatch.setattr(unreal_pak.requests, "get", lambda *a, **k: Resp())
-    assert unreal_pak.latest_asset() == {"version": "v0.2.3", "url": "W", "size": 2022374, "digest": ""}
-
-
 # ── Yerel model çalışma ortamı (PyTorch) ─────────────────────────────────────
-INDEX = "".join(f'<a href="/whl/{v}/torch-{ver}%2B{v}-cp311-cp311-win_amd64.whl#sha256=x">t</a>\n'
+INDEX = "".join(f'<a href="/whl/{v}/torch-{ver}%2B{v}-cp311-cp311-win_amd64.whl#sha256={"a" * 64}">t</a>\n'
                 for ver, v in [("2.9.0", "cpu"), ("2.9.0", "cu126"), ("2.10.0", "cu128"), ("2.11.0", "cu130"),
                                ("2.11.0", "cpu"), ("2.12.0", "cu134")]) + \
+        '<a href="/whl/cu134/torch-2.13.0%2Bcu134-cp311-cp311-win_amd64.whl">özetsiz: seçilmez</a>' + \
         '<a href="/whl/cu134/torch-2.13.0.dev20260101%2Bcu134-cp311-cp311-win_amd64.whl">dev</a>' + \
         '<a href="/whl/cu126/torch-2.11.0%2Bcu126-cp312-cp312-win_amd64.whl">py312</a>'
 
@@ -276,11 +265,13 @@ def test_torch_wheel_matches_driver():
     assert g.pick_torch_wheel(INDEX, (13, 4))["variant"] == "cu134"
     assert g.pick_torch_wheel(INDEX, (13, 0)) == {
         "url": "https://download.pytorch.org/whl/cu130/torch-2.11.0%2Bcu130-cp311-cp311-win_amd64.whl",
-        "name": "torch-2.11.0+cu130-cp311-cp311-win_amd64.whl", "version": "2.11.0", "variant": "cu130", "sha256": ""}
+        "name": "torch-2.11.0+cu130-cp311-cp311-win_amd64.whl", "version": "2.11.0", "variant": "cu130", "sha256": "a" * 64}
     assert g.pick_torch_wheel(INDEX, (12, 6))["name"] == "torch-2.9.0+cu126-cp311-cp311-win_amd64.whl"
     assert g.pick_torch_wheel(INDEX, None)["name"] == "torch-2.11.0+cpu-cp311-cp311-win_amd64.whl"
     with pytest.raises(RuntimeError):
         g.pick_torch_wheel(INDEX, (11, 0))
+    with pytest.raises(RuntimeError, match="beklenmeyen"):
+        g.pick_torch_wheel(INDEX.replace('"/whl/cpu', '"https://pytorch.org.ornek.invalid/whl/cpu'), None)
 
 
 def test_pypi_wheel_choice():
@@ -313,38 +304,21 @@ def test_runtime_install_downloads_missing_and_activates(tmp_path, monkeypatch):
                                              "capri_fake_torch-2.9.0.data/scripts/evil.exe": "no"})
     seen = []
 
-    class Resp:
-        def __init__(self, body=b"", js=None, text=""):
-            self.content, self._js, self.text = body, js, text
-            self.headers = {"content-length": str(len(body))}
+    sha = lambda data: hashlib.sha256(data).hexdigest()
 
-        def json(self):
-            return self._js
-
-        def raise_for_status(self):
-            pass
-
-        def iter_content(self, size):
-            yield self.content
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            pass
-
-    def fake_get(url, **kw):
+    def fake_read(url, **_kw):
         seen.append(url)
         if "pypi.org" in url:
-            return Resp(js={"urls": [{"filename": "capri_demo_dep-1.0-py3-none-any.whl", "url": "https://files/dep.whl"}]})
-        if url == g.TORCH_INDEX:
-            return Resp(text=INDEX)
-        return Resp(body=dep if "dep.whl" in url else torch_whl)
+            return json.dumps({"urls": [{"filename": "capri_demo_dep-1.0-py3-none-any.whl", "url": "https://files/dep.whl",
+                                         "digests": {"sha256": sha(dep)}}]}).encode()
+        assert url == g.TORCH_INDEX
+        return INDEX.replace("a" * 64, sha(torch_whl)).encode()
 
     torch_present = [False]
     real_has = g._has
     monkeypatch.setattr(g, "_has", lambda m: torch_present[0] if m == "torch" else real_has(m))
-    monkeypatch.setattr(g.requests, "get", fake_get)
+    monkeypatch.setattr(download, "read", fake_read)
+    monkeypatch.setattr(download, "open_url", lambda url, timeout=60: io.BytesIO(dep if "dep.whl" in url else torch_whl))
     assert set(g.missing()) == {"capri-demo-dep", "torch"}
     progress = []
     info = g.install(log=lambda s: None, progress=lambda a, b: progress.append((a, b)))
@@ -365,12 +339,12 @@ def test_local_model_requires_runtime(tmp_path, monkeypatch):
     # Eski (PyTorch biçimli) model kurulu ama PyTorch yok: PyTorch istenir
     monkeypatch.setattr(app_modern.prov, "get_offline_model_status",
                         lambda kind: {"is_ready": True, "backend": "torch", "present_count": 8, "total_files": 8})
-    with pytest.raises(app_modern.UserError, match="PyTorch"):
+    with pytest.raises(user_errors.UserError, match="PyTorch"):
         bridge._check_model_ready("unity")
     # Hiç model yok: önce modelin indirilmesi istenir (indirme hafif ortamı da kurar)
     monkeypatch.setattr(app_modern.prov, "get_offline_model_status",
                         lambda kind: {"is_ready": False, "backend": "ct2", "present_count": 0, "total_files": 5})
-    with pytest.raises(app_modern.UserError, match="modeli eksik"):
+    with pytest.raises(user_errors.UserError, match="modeli eksik"):
         bridge._check_model_ready("unity")
     monkeypatch.setattr(bridge, "_ask", lambda *a, **k: False)
     monkeypatch.setattr(app_modern.gpu_runtime, "driver_cuda", lambda: None)
@@ -403,7 +377,7 @@ def test_frozen_paths_and_seed(tmp_path, monkeypatch):
 
 
 def test_capri_branding_and_legacy_patch_import(tmp_path, monkeypatch):
-    assert app_modern.PATCH_SUFFIX == ".capripatch"
+    assert patch_sharing.PATCH_SUFFIX == ".capripatch"
     html = (app_modern.WEB_DIR / "index.html").read_text(encoding="utf-8")
     assert "<title>Capri</title>" in html and "OmniTrans" not in html
     assert (app_modern.ICON_FILE).exists()
@@ -441,14 +415,14 @@ def test_check_update_dialog_states(tmp_path, monkeypatch):
     monkeypatch.setattr(bridge, "_update_repo", lambda: "ali/Capri")
     monkeypatch.setattr(updater, "check", lambda cur, repo: {"available": True, "latest": "9.0.0", "asset": "http://x/C.zip",
                                                              "url": "http://x", "notes": "Yeni", "asset_size": 10})
-    monkeypatch.setattr(app_modern, "FROZEN", True)
+    monkeypatch.setattr(startup, "FROZEN", True)
     info = bridge.check_update(manual=True)
     assert info["can_apply"] and info["current"] == app_modern.APP_VERSION
     assert ("update", info) in bridge._ui.events
     assert not [e for e in bridge._ui.events if e[0] == "notify"], "elle kontrolde ayrıca bildirim gerekmez"
     bridge.check_update(manual=False)
     assert any(e[0] == "notify" and e[1]["action"]["update"] for e in bridge._ui.events), "açılışta yeni sürüm bildirilmeli"
-    monkeypatch.setattr(app_modern, "FROZEN", False)
+    monkeypatch.setattr(startup, "FROZEN", False)
     assert bridge.check_update(manual=True)["can_apply"] is False, "kaynak kodda exe paketi uygulanmaz"
     monkeypatch.setattr(bridge, "_update_repo", lambda: "")
     assert "kaynağı" in bridge.check_update(manual=True)["error"]
@@ -456,7 +430,7 @@ def test_check_update_dialog_states(tmp_path, monkeypatch):
 
 def test_apply_update_failure_unlocks_dialog(tmp_path, monkeypatch):
     bridge = make_bridge(tmp_path, monkeypatch)
-    monkeypatch.setattr(app_modern, "FROZEN", False)
+    monkeypatch.setattr(startup, "FROZEN", False)
     bridge._update_info = {"available": True, "asset": "http://x/C.zip", "latest": "9.0.0"}
     run_sync(bridge, "apply_update")
     assert ("update_progress", None) in bridge._ui.events
@@ -499,7 +473,7 @@ def test_tool_messages_map_to_specific_errors(tmp_path, monkeypatch):
     def run(cmd, **kw):
         return subprocess.CompletedProcess(cmd, 1, "", message)
 
-    monkeypatch.setattr(unreal_pak.subprocess, "run", run)
+    monkeypatch.setattr(unreal_pak.processes.subprocess, "run", run)
     message = "Error: invalid EIoStoreTocVersion value"
     with pytest.raises(unreal_pak.UnsupportedContainer):
         unreal_pak._execute(tmp_path / "retoc.exe", ["list"], "", 5)
@@ -516,6 +490,7 @@ def test_update_download_is_verified_before_unpacking(tmp_path, monkeypatch):
     import zipfile
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import updater
+    from download import DownloadError
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -543,101 +518,16 @@ def test_update_download_is_verified_before_unpacking(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "STAGING_DIR", tmp_path / "staging")
     digest = "sha256:" + hashlib.sha256(good).hexdigest()
     try:
-        with pytest.raises(updater.DownloadError, match="yarım"):
-            updater.stage(base + "/good", "9.9.9", log=lambda m: None, expected_size=len(good) + 10)
-        with pytest.raises(updater.DownloadError, match="SHA-256"):
+        with pytest.raises(DownloadError, match="yarım"):
+            updater.stage(base + "/good", "9.9.9", log=lambda m: None, expected_size=len(good) + 10, digest=digest)
+        with pytest.raises(DownloadError, match="doğrulanamadı"):
             updater.stage(base + "/good", "9.9.9", log=lambda m: None, digest="sha256:" + "0" * 64)
-        with pytest.raises(updater.DownloadError, match="bozuk"):
-            updater.stage(base + "/bad", "9.9.9", log=lambda m: None)
+        with pytest.raises(DownloadError, match="özeti yok"):
+            updater.stage(base + "/good", "9.9.9", log=lambda m: None, expected_size=len(good))
+        with pytest.raises(DownloadError, match="bozuk"):
+            updater.stage(base + "/bad", "9.9.9", log=lambda m: None, digest="sha256:" + hashlib.sha256(bad).hexdigest())
         staged = updater.stage(base + "/good", "9.9.9", log=lambda m: None, expected_size=len(good), digest=digest)
         assert (staged / "Capri.exe").exists() and (staged / "_internal" / "a.txt").exists()
         assert not list((tmp_path / "staging").glob("*.zip")), "indirilen zip temizlenir"
     finally:
         server.shutdown()
-
-
-def test_tool_downloads_are_checked_against_github_digest(tmp_path):
-    import hashlib
-    import updater
-    path = tmp_path / "repak.zip"
-    path.write_bytes(b"PK" + b"x" * 100)
-    good = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
-    updater.verify_download(path, 102, good)                       # doğru: sessizce geçer
-    updater.verify_download(path, 0, "")                           # özet yoksa (eski API) yalnızca var olması yeter
-    with pytest.raises(updater.DownloadError, match="SHA-256"):
-        updater.verify_download(path, 102, "sha256:" + "f" * 64)
-    assert not path.exists(), "uymayan dosya silinir"
-    path.write_bytes(b"PK")
-    with pytest.raises(updater.DownloadError, match="yarım"):
-        updater.verify_download(path, 102, good)
-
-
-def test_runtime_downloads_are_verified_with_published_sha256(tmp_path, monkeypatch):
-    """PyPI JSON'daki ve download.pytorch.org bağlantısındaki SHA-256 doğrulanır; uymayan paket kurulmaz."""
-    import hashlib
-    import gpu_runtime as g
-    good = b"wheel-bytes"
-    sha = hashlib.sha256(good).hexdigest()
-    index = f'<a href="/whl/cpu/torch-2.11.0%2Bcpu-cp311-cp311-win_amd64.whl#sha256={sha}">t</a>'
-    assert g.pick_torch_wheel(index, None)["sha256"] == sha
-
-    class Resp:
-        def __init__(self, body):
-            self.body, self.headers = body, {"content-length": str(len(body))}
-
-        def raise_for_status(self):
-            pass
-
-        def iter_content(self, size):
-            yield self.body
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            pass
-
-    monkeypatch.setattr(g.requests, "get", lambda url, **kw: Resp(b"tampered!!!"))
-    target = tmp_path / "torch.whl"
-    with pytest.raises(RuntimeError, match="doğrulanamadı"):
-        g._download("https://x/torch.whl", target, lambda m: None, None, "PyTorch", sha)
-    assert not target.exists() and not list(tmp_path.glob("*.part"))
-    monkeypatch.setattr(g.requests, "get", lambda url, **kw: Resp(good))
-    g._download("https://x/torch.whl", target, lambda m: None, None, "PyTorch", sha)
-    assert target.read_bytes() == good
-
-
-def test_github_raw_files_are_checked_against_the_git_blob(tmp_path, monkeypatch):
-    import hashlib
-    import app_modern
-    font = b"OTTO" + b"\x00" * 200
-    blob = hashlib.sha1(b"blob %d\x00" % len(font) + font).hexdigest()
-    state = {"body": font, "meta": {"size": len(font), "sha": blob}}
-
-    class Resp:
-        def __init__(self, content=b"", js=None, status=200):
-            self.content, self._js, self.status_code = content, js, status
-
-        def json(self):
-            return self._js
-
-        def raise_for_status(self):
-            pass
-
-    def fake_get(url, **kw):
-        if url.startswith("https://api.github.com/"):
-            return Resp(js=state["meta"], status=200 if state["meta"] else 403)
-        return Resp(content=state["body"])
-
-    import requests
-    monkeypatch.setattr(requests, "get", fake_get)
-    url = app_modern.NOTO_FONTS["ja"]
-    target = tmp_path / "fonts" / "NotoSansJP-Regular.otf"
-    assert app_modern.fetch_github_file(url, target, lambda m: None).read_bytes() == font
-    state["body"] = b"OTTO" + b"\x01" * 200                       # değiştirilmiş dosya
-    with pytest.raises(app_modern.UserError, match="uyuşmuyor"):
-        app_modern.fetch_github_file(url, tmp_path / "x.otf", lambda m: None)
-    state["meta"], state["body"] = None, b"<html>rate limit</html>"   # API'ye ulaşılamadı + font değil
-    with pytest.raises(app_modern.UserError, match="yazı tipi değil"):
-        app_modern.fetch_github_file(url, tmp_path / "y.otf", lambda m: None)
-    assert not list(tmp_path.glob("*.part"))

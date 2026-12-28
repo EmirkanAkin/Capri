@@ -48,7 +48,8 @@ AND ANY EXPRESS OR IMPLIED WARRANTIES ARE DISCLAIMED.
 **Paketle gelmeyen, yalnızca onayınla indirilenler:** CTranslate2 (MIT) ve sentencepiece (Apache-2.0), ekran kartı için
 NVIDIA cuBLAS (NVIDIA yazılım lisansı; PyPI'daki resmî paketten yalnızca cublas64_12 ve cublasLt64_12 alınır), eski
 kurulumlar için PyTorch ve Transformers, BepInEx, XUnity.AutoTranslator, repak ve retoc, RPG Maker ve Godot 3 oyunlarında eksik
-harfler için Noto Sans (SIL Open Font License 1.1, notofonts.github.io) ile aşağıdaki modeller. Bunlar kendi
+harfler için Noto Sans (SIL Open Font License 1.1, notofonts.github.io), ekran çevirisinin isteğe bağlı yazı okuyucusu için
+ONNX Runtime (MIT, PyPI) ile aşağıdaki modeller. Bunlar kendi
 lisanslarına tabidir.
 
 | Model | Lisans |
@@ -58,11 +59,12 @@ lisanslarına tabidir.
 | Google TranslateGemma 4B / 12B / 27B (GGUF) | Gemma Kullanım Şartları |
 | Xiaomi MiLMMT-46 4B / 12B (GGUF) | Gemma Kullanım Şartları |
 | Google Gemma 4 E2B / E4B / 12B / 26B-A4B (resmî QAT q4_0 GGUF) | Apache-2.0 |
-| Tencent Hy-MT2 1.8B / 7B / 30B-A3B (resmî GGUF) | Apache-2.0 |
+| Tencent Hy-MT3 1.8B / 7B ve Hy-MT2 1.8B / 7B / 30B-A3B (resmî GGUF) | Apache-2.0 |
+| PaddleOCR PP-OCRv6 small (resmî ONNX: yazı bulma ve okuma) | Apache-2.0 |
 | llama.cpp (llama-server, Vulkan derlemesi; dahili yerel modeller için) | MIT |
 | TypeTreeGeneratorAPI 0.0.10 (Unity bileşen okuyucusu; pakette yok, isteğe bağlı indirilir) | MIT; yerel DLL'i AssetRipper (GPL-3.0), AssetsTools.NET, Cpp2IL, AsmResolver, Mono.Cecil, Iced (MIT) ve Capstone (BSD-3) içerir |
 
 Unity bileşen okuyucusu Capri ile dağıtılmaz: kullanıcı izin verirse PyPI'dan (files.pythonhosted.org) sabit sürüm ve SHA-256 doğrulamasıyla `tools/typetree/0.0.10` klasörüne indirilir; lisans dosyası ve kaynak bağlantısı yanına yazılır (kaynak: https://github.com/K0lb3/TypeTreeGeneratorAPI, https://github.com/AssetRipper/AssetRipper).
 
-Dahili yerel modellerin GGUF dosyaları Hugging Face'ten iner: Gemma 4 ve Hy-MT2 üreticilerin kendi yayımları, TranslateGemma ve MiLMMT mradermacher dönüştürmeleridir (hepsi sabit sürüm, SHA-256 doğrulamalı).
+Dahili yerel modellerin GGUF dosyaları Hugging Face'ten iner: Gemma 4, Hy-MT2 ve Hy-MT3 üreticilerin kendi yayımları, TranslateGemma ve MiLMMT mradermacher dönüştürmeleridir (hepsi sabit sürüm, SHA-256 doğrulamalı).
 Hazır gelen arayüz sözlükleri (data/ui_lang) Capri'nin İngilizce sözlüğünden makine çevirisiyle üretilmiştir.
