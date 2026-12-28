@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -41,3 +42,13 @@ def _own_model_quality(monkeypatch, tmp_path_factory):
     import translation_check
     monkeypatch.setattr(translation_check, "_path", tmp_path_factory.getbasetemp() / "model_quality.json")
     monkeypatch.setattr(translation_check, "_health", {})
+
+
+def pytest_terminal_summary(terminalreporter):
+    """GitHub'da başarısız testin adı ve nedeni çalışmanın özetine yazılır: günlüğü okumak için oturum açmak gerekir."""
+    if not os.environ.get("GITHUB_ACTIONS"):
+        return
+    for kind in ("failed", "error"):
+        for report in terminalreporter.stats.get(kind, []):
+            reason = report.longreprtext[-1500:].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+            terminalreporter.write_line(f"::error title={report.nodeid.replace(':', '%3A').replace(',', '%2C')}::{reason}")
