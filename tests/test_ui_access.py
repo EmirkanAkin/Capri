@@ -223,6 +223,17 @@ def test_partial_download_can_be_continued_or_deleted(ui):
     assert "yarım" in ui.js("document.querySelector('.modal').textContent").lower()
 
 
+def test_partial_classic_download_can_be_continued_or_deleted(ui):
+    start(ui, "models")
+    ui.js("""S.models.llm = {models: [{id: 'opus', label: 'OPUS-MT', family: 'classic', kind: 'classic', tier: 'light', size: 400000000,
+             partial: 100000000, quality: {tr: 52}, recommended: false, rank: 1, use: 'x', speed: ''}], runtimes: []};
+             S.models.opus = {is_ready: false}; renderLlm()""")
+    assert "Sürdür (%25)" in ui.js("document.querySelector('[data-action=download-model]').textContent")
+    ui.js("document.querySelector('[data-action=llm-remove][data-id=opus]').click()")
+    _until(ui, "!!document.querySelector('.modal')")
+    assert "yarım" in ui.js("document.querySelector('.modal').textContent").lower()
+
+
 # ── Sözlük araması ───────────────────────────────────────────────────────────
 def test_searching_a_long_glossary_is_quick(ui):
     start(ui, "glossary")

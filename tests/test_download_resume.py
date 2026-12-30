@@ -76,6 +76,24 @@ def test_cancel_keeps_the_part_and_says_so(server, target):
     assert not stopped.value.kept and not list(target.parent.glob("küçük*")), "resume istenmeyen indirme iz bırakmaz"
 
 
+def test_stopping_from_the_progress_callback_keeps_the_part(server, target):
+    """PyTorch ve OPUS-MT / NLLB indirmesini durduran "Durdur" düğmesi: iptal hatasını ilerleme çağrısı verir."""
+    class Stopped(Exception):
+        pass
+
+    def stop(*_args):
+        raise Stopped()
+    with pytest.raises(Stopped) as stopped:
+        download.fetch(server["url"], target, SHA, len(DATA), resume=True, progress=stop)
+    kept = download.partial_size(target)
+    assert stopped.value.kept and 0 < kept < len(DATA)
+    download.fetch(server["url"], target, SHA, len(DATA), resume=True)
+    assert target.read_bytes() == DATA and server["asked"][-1] == f"bytes={kept}-"
+    with pytest.raises(Stopped) as stopped:
+        download.fetch(server["url"], target.with_name("küçük.zip"), SHA, progress=stop)
+    assert not stopped.value.kept and not list(target.parent.glob("küçük*"))
+
+
 def test_cancel_before_the_first_byte_leaves_nothing(server, target):
     cancel = threading.Event()
     cancel.set()

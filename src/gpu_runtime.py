@@ -306,6 +306,16 @@ def install_ort(log: LogFn = print, progress: Optional[ProgressFn] = None) -> No
     _install_set(ORT_PACKAGES, log, progress)
 
 
+def partial_download() -> int:
+    """Yarım kalmış PyTorch indirmesinin inen baytı; yoksa 0."""
+    return sum(part.stat().st_size for part in (RUNTIME_DIR / "downloads").glob("torch-*.part"))
+
+
+def remove_partial_download() -> None:
+    for part in (RUNTIME_DIR / "downloads").glob("torch-*.part"):
+        part.unlink(missing_ok=True)
+
+
 def install(log: LogFn = print, progress: Optional[ProgressFn] = None) -> Dict[str, str]:
     """Eksik paketleri kurar; seçilen torch sürüm bilgisini döndürür."""
     downloads = RUNTIME_DIR / "downloads"
@@ -317,6 +327,9 @@ def install(log: LogFn = print, progress: Optional[ProgressFn] = None) -> Dict[s
         torch = pick_torch_wheel(download.read(TORCH_INDEX, timeout=60).decode("utf-8", "replace"), cuda)
         log(f"PyTorch {torch['version']} ({torch['variant']}) indiriliyor…")
         target = downloads / torch["name"]
+        for old in downloads.glob("torch-*"):          # başka sürümün yarım kalan indirmesi (3 GB'a kadar) artık sürdürülemez
+            if old not in (target, download.part_path(target)):
+                old.unlink(missing_ok=True)
         if not download.verified(target, torch["sha256"]):
             download.fetch(torch["url"], target, torch["sha256"], label=f"PyTorch {torch['version']}", progress=in_mb(progress),
                            resume=True)

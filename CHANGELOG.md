@@ -26,9 +26,9 @@
   (`gh attestation verify Capri-win64.zip --repo …`). Kütüphanelerin güvenlik açıkları her hafta kendiliğinden denetleniyor.
 
 ### Günlük kullanım
-- **Yarıda kalan indirme kaldığı yerden sürüyor.** Yerel modellerde ve PyTorch'ta bağlantı kopunca ya da indirme
-  durdurulunca inen bölüm saklanıyor. Yerel modeller sayfasında "Sürdür (%25)" düğmesi çıkıyor; yarım dosya "Sil" ile
-  kaldırılabiliyor. Dosyanın tamamı yine doğrulanmadan kurulmuyor.
+- **Yarıda kalan indirme kaldığı yerden sürüyor.** Yerel modellerde (OPUS-MT ve NLLB dahil) ve PyTorch'ta bağlantı
+  kopunca ya da indirme durdurulunca inen bölüm saklanıyor. Yerel modeller sayfasında "Sürdür (%25)" düğmesi çıkıyor;
+  yarım dosya "Sil" ile kaldırılabiliyor. Dosyanın tamamı yine doğrulanmadan kurulmuyor.
 - **Stüdyo'da düğmeler tek satırda.** En gerekli üç düğme görünüyor, kalanı "Diğer" menüsünde. "Gelişmiş ayarlar" dar
   pencerede tek başına alt satıra düşmüyor.
 - **Ekran okuyucu desteği.** Her alanın adı var; çevirinin aşaması, ilerlemesi (%25, %50, %75) ve bildirimler okunuyor.

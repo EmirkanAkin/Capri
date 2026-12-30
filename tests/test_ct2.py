@@ -175,3 +175,72 @@ def test_install_ct2_uses_light_package_set(monkeypatch, tmp_path):
     gpu_runtime.install_ct2(log=lambda m: None)
     names = [p[0] for p in got["p"]]
     assert "ctranslate2" in names and "sentencepiece" in names and "torch" not in names and "transformers" not in names
+
+
+def test_stopped_model_download_continues_or_is_deleted(tmp_path, monkeypatch):
+    files, spec = _fake_spec(tmp_path, monkeypatch)
+    folder, big = tmp_path / spec["dir"], b"".join(bytes([n]) * (1 << 20) for n in range(4))
+    spec["files"]["model.bin"] = (len(big), hashlib.sha256(big).hexdigest())
+    served, asked = {**files, "model.bin": big}, []
+
+    def fake_open(url, timeout=60, start=0):
+        name = url.rsplit("/", 1)[1]
+        asked.append((name, start))
+        reply = io.BytesIO(served[name][start:])
+        reply.status, reply.headers = (206, {"Content-Range": f"bytes {start}-"}) if start else (200, {})
+        return reply
+    monkeypatch.setattr(download, "open_url", fake_open)
+    monkeypatch.setattr(gpu_runtime, "ct2_ready", lambda: True)
+    bridge, sent, said = make_bridge(tmp_path, monkeypatch, model="opus"), [], []
+    monkeypatch.setattr(bridge._ui, "emit", lambda event, data=None: sent.append((event, data)))
+    monkeypatch.setattr(bridge, "_notify", lambda title, text="", *_a, **_k: said.append(text))
+    real, stop_at = bridge._progress, [2]
+
+    def progress(done, total):
+        if done >= stop_at[0]:
+            bridge._cancel.set()                                    # kullanıcı "Durdur"a bastı
+        real(done, total)
+    monkeypatch.setattr(bridge, "_progress", progress)
+    listed = lambda data: next(m for m in data["models"] if m["id"] == "opus")
+
+    run_sync(bridge, "download_model", "opus")
+    kept = download.partial_size(folder / "model.bin")
+    assert 0 < kept < len(big) and any("kaldığı yerden sürer" in text for text in said), (kept, said)
+    page = [data for event, data in sent if event == "models"][-1]
+    assert listed(page["llm"])["partial"] >= kept and not listed(page["llm"])["installed"]
+
+    stop_at[0] = 1 << 30
+    run_sync(bridge, "download_model", "opus")
+    assert ("model.bin", kept) in asked and providers.get_offline_model_status("opus")["is_ready"]
+    bridge.remove_local_model("opus")
+    assert (folder / "model.bin").read_bytes() == big, "kurulu model bu yoldan silinmez"
+
+    (folder / "model.bin").rename(folder / "model.bin.part")
+    (folder / "not.txt").write_text("kullanıcının", encoding="utf-8")
+    assert listed(bridge.remove_local_model("opus"))["partial"] == 0
+    assert [p.name for p in folder.iterdir()] == ["not.txt"]
+
+
+def test_unfinished_pytorch_download_is_replaced_or_deleted(tmp_path, monkeypatch):
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    monkeypatch.setattr(gpu_runtime, "RUNTIME_DIR", tmp_path)
+    monkeypatch.setattr(gpu_runtime, "_install_packages", lambda *_a, **_k: None)
+    monkeypatch.setattr(gpu_runtime, "_has", lambda _name: False)
+    monkeypatch.setattr(gpu_runtime, "driver_cuda", lambda: None)
+    monkeypatch.setattr(download, "read", lambda *_a, **_k: b"")
+    monkeypatch.setattr(gpu_runtime, "pick_torch_wheel", lambda *_a: {
+        "name": "torch-2.whl", "version": "2", "variant": "cpu", "sha256": "0" * 64, "url": "https://ornek.invalid/torch-2.whl"})
+
+    def broken(*_args, **_kw):
+        raise OSError("bağlantı koptu")
+    monkeypatch.setattr(download, "fetch", broken)
+    for name in ("torch-1.whl.part", "torch-2.whl.part"):
+        (downloads / name).write_bytes(b"yarim")
+    with pytest.raises(OSError, match="koptu"):
+        gpu_runtime.install(log=lambda _m: None)
+    assert [p.name for p in downloads.iterdir()] == ["torch-2.whl.part"], "eski sürümünki gider, sürdürülecek olan durur"
+    bridge = make_bridge(tmp_path, monkeypatch)
+    assert bridge.model_status()["runtime"]["partial"] > 0
+    bridge.remove_local_model("torch")
+    assert not list(downloads.iterdir()) and bridge.model_status()["runtime"]["partial"] == 0

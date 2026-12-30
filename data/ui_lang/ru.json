@@ -1397,6 +1397,7 @@
 "{0} metin çevrilemedi": "Не удалось перевести {0} текстов",
 "{0} model bulundu; listeden seçebilirsin.": "Найдено моделей: {0}; можно выбрать из списка.",
 "{0} modeli eksik ({1}/{2} dosya). Yerel Modeller sayfasından indirin.": "Модель {0} отсутствует ({1}/{2} файлов). Скачайте её на странице локальных моделей.",
+"PyTorch'un yarım kalan indirmesi silinsin mi? Sonra kurarsan baştan iner.": "Удалить незавершённую загрузку PyTorch? При установке позже загрузка начнётся с начала.",
 "{0} modelinin yarım kalan indirmesi silinsin mi? Sonra indirirsen baştan başlar.": "Удалить незавершённую загрузку модели {0}? Если скачивать её позже, загрузка начнётся с начала.",
 "{0} oyun güncellenmiş": "Обновлено игр: {0}",
 "{0} oyun klasörüne çıkarıldı; orijinali yedeklendi.": "{0} извлечено в папку с игрой; оригинал был сохранен в резервной копии.",

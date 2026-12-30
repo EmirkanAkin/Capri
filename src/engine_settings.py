@@ -184,7 +184,7 @@ class EngineSettings:
     # ── Yerel modeller ───────────────────────────────────────────────────────
     def model_status(self) -> Dict[str, Any]:
         data: Dict[str, Any] = {k: prov.get_offline_model_status(k) for k in ("opus", "nllb")}
-        data["runtime"] = {"ready": gpu_runtime.ready(), "missing": gpu_runtime.missing(),
+        data["runtime"] = {"ready": gpu_runtime.ready(), "partial": gpu_runtime.partial_download(), "missing": gpu_runtime.missing(),
                            "dir": str(gpu_runtime.SITE_DIR), "ct2_ready": gpu_runtime.ct2_ready(),
                            "cublas_ready": gpu_runtime.cublas_ready(), "nvidia": bool((self._gpu or {}).get("vram_gb")),
                            "cublas_mb": gpu_runtime.CUBLAS_DOWNLOAD_MB}
@@ -235,8 +235,10 @@ class EngineSettings:
         def task():
             if gpu_runtime.ready():
                 self._notify("PyTorch hazır", "PyTorch ve Transformers zaten kurulu.", "ok", "cpu")
-            self._ensure_runtime()
-            self._ui.emit("models", self.model_status())
+            try:
+                self._ensure_runtime()
+            finally:                  # durdurulan indirme de sayfada görünsün
+                self._ui.emit("models", self.model_status())
 
         return self._run_task("Ortam kurulumu", task)
 
@@ -253,10 +255,14 @@ class EngineSettings:
                 self._notify(f"{status['label']} hazır", f"Tüm dosyalar yerinde ({status['size_mb']} MB).", "ok", "cpu")
             else:
                 self._status(f"{status['label']} indiriliyor…")
-                prov.download_offline_model(
-                    kind, log=self._log,
-                    progress_callback=lambda i, n, _msg: self._progress(i, n),
-                )
+                try:
+                    prov.download_offline_model(
+                        kind, log=self._log,
+                        progress_callback=lambda i, n, _msg: self._progress(i, n),
+                    )
+                except BaseException:     # yarım kalan indirme sayfada görünsün ("Sürdür")
+                    self._ui.emit("models", self.model_status())
+                    raise
                 self._notify(f"{status['label']} indirildi", "Model kullanıma hazır.", "ok", "cpu")
             self._ui.emit("models", self.model_status())
 
@@ -317,8 +323,9 @@ class EngineSettings:
     def local_models(self) -> Dict[str, Any]:
         import local_llm
         vram = self._vram_gb()
-        classic = {k: bool(prov.get_offline_model_status(k).get("is_ready")) for k in ("opus", "nllb")}
-        data = local_llm.status(vram, classic_ready=classic)
+        classic = {k: prov.get_offline_model_status(k) for k in ("opus", "nllb")}
+        data = local_llm.status(vram, classic_ready={k: bool(st.get("is_ready")) for k, st in classic.items()},
+                                classic_partial={k: st.get("partial", 0) for k, st in classic.items()})
         data["selected"] = self._local_model_id()
         data["vram_gb"] = vram
         return data
@@ -351,7 +358,12 @@ class EngineSettings:
 
     def remove_local_model(self, model_id: str) -> Dict[str, Any]:
         import local_llm
-        if model_id in local_llm.BY_ID:
+        if model_id in ("opus", "nllb"):
+            prov.remove_partial_model(model_id)
+        elif model_id == "torch":
+            gpu_runtime.remove_partial_download()
+            self._ui.emit("models", self.model_status())
+        elif model_id in local_llm.BY_ID:
             local_llm.remove_model(model_id)
             if self._settings.get("local_model") == model_id:
                 self._settings["local_model"] = None

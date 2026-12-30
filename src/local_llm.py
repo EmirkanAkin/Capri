@@ -155,8 +155,8 @@ def offered(spec: Dict[str, Any]) -> bool:
 
 
 def status(vram_gb: Optional[float] = None, nvidia: bool = False,
-           classic_ready: Optional[Dict[str, bool]] = None) -> Dict[str, Any]:
-    """classic_ready: OPUS-MT / NLLB kurulu mu (verilirse kitaplığa sıralı olarak eklenirler)."""
+           classic_ready: Optional[Dict[str, bool]] = None, classic_partial: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
+    """classic_ready: OPUS-MT / NLLB kurulu mu (verilirse kitaplığa sıralı olarak eklenirler); classic_partial: yarım kalanın inen baytı."""
     rec = recommend(vram_gb, nvidia)
     models, rank = [], {}
     pool = [m for m in CATALOG if offered(m)] + ([m for m in CLASSIC if m["id"] in classic_ready] if classic_ready is not None else [])
@@ -168,7 +168,7 @@ def status(vram_gb: Optional[float] = None, nvidia: bool = False,
                        "short": m.get("short", ""), "rate": m.get("rate"), "score": round(score(m), 1),
                        "best_in_tier": rank[m["tier"]] == 1, "game": True, "kind": "classic" if classic else "llm",
                        "installed": bool(classic_ready.get(m["id"])) if classic else model_installed(m["id"]),
-                       "partial": 0 if classic else model_partial(m["id"]),
+                       "partial": (classic_partial or {}).get(m["id"], 0) if classic else model_partial(m["id"]),
                        "recommended": m["id"] == rec["model"]})
     return {
         "runtimes": [{"id": k, "label": v["label"], "installed": k in installed_runtimes(),

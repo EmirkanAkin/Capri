@@ -1559,11 +1559,14 @@ function llmSpeedWord(m) {
 }
 
 function llmActions(m, l, detail = false) {
+  const remove = `<button class="btn" data-action="llm-remove" data-id="${m.id}" ${S.busy ? "disabled" : ""}>${icon("trash")}Sil</button>`;
+  // yarım kalan indirme kaldığı yerden sürer ya da silinip yeri boşaltılır
+  const text = m.partial ? `Sürdür (%${Math.min(99, Math.floor((m.partial / m.size) * 100))})` : `İndir (${fmt(Math.round(m.size / 1e8) / 10)} GB)`;
   if (m.kind === "classic") {                    // OPUS-MT / NLLB: CTranslate2 ile (eski kurulumlar PyTorch), kendi indirme yolu
     const st = (S.models && S.models[m.id]) || {};
     const using = S.settings.model === m.id;
     const main = !st.is_ready
-      ? `<button class="btn" data-action="download-model" data-id="${m.id}" ${S.busy ? "disabled" : ""}>${icon("download")}İndir (${fmt(Math.round(m.size / 1e8) / 10)} GB)</button>`
+      ? `<button class="btn" data-action="download-model" data-id="${m.id}" ${S.busy ? "disabled" : ""}>${icon("download")}${text}</button>${m.partial ? remove : ""}`
       : `<button class="btn ${using ? "" : "lime"}" data-action="classic-use" data-id="${m.id}" ${using ? "disabled" : ""}>${icon("check")}${using ? "Kullanılıyor" : "Kullan"}</button>`;
     if (!detail) return main;
     return main + (st.is_ready ? `<button class="btn" data-action="download-model" data-id="${m.id}" ${S.busy ? "disabled" : ""}>${icon("shield")}Doğrula</button>` : "")
@@ -1571,9 +1574,7 @@ function llmActions(m, l, detail = false) {
       + (st.dir ? `<button class="btn" data-action="open-path" data-path="${esc(st.dir)}">${icon("folder")}Klasörü aç</button>` : "");
   }
   const selected = l.selected === m.id && S.settings.model === "local";
-  const remove = `<button class="btn" data-action="llm-remove" data-id="${m.id}" ${S.busy ? "disabled" : ""}>${icon("trash")}Sil</button>`;
-  if (!m.installed) {                            // yarım kalan indirme kaldığı yerden sürer ya da silinip yeri boşaltılır
-    const text = m.partial ? `Sürdür (%${Math.floor((m.partial / m.size) * 100)})` : `İndir (${fmt(Math.round(m.size / 1e8) / 10)} GB)`;
+  if (!m.installed) {
     return `<button class="btn ${m.recommended ? "lime" : ""}" data-action="llm-download" data-id="${m.id}" ${S.busy ? "disabled" : ""}>${icon("download")}${text}</button>${m.partial ? remove : ""}`;
   }
   return `<button class="btn ${selected ? "" : "lime"}" data-action="llm-use" data-id="${m.id}" ${selected ? "disabled" : ""}>${icon("check")}${selected ? "Kullanılıyor" : "Kullan"}</button>
@@ -1659,6 +1660,7 @@ function renderModels() {
       <p class="panel-desc">Bu iki eski model PyTorch ile çalışır (NVIDIA kartta ≈2,9 GB, kartsız ≈260 MB). Kitaplıktaki diğer modellerin buna ihtiyacı yok: kendi küçük çalışma ortamlarıyla (37 MB) ekran kartında çalışırlar.</p></div>
       <span class="pill warn">PyTorch eksik</span></div>
     <div class="row-actions"><button class="btn lime" data-action="install-runtime" ${S.busy ? "disabled" : ""}>${icon("download")}PyTorch'u kur</button>
+      ${rt.partial ? `<button class="btn" data-action="torch-discard" ${S.busy ? "disabled" : ""}>${icon("trash")}Sil</button>` : ""}
       <span class="status-msg">Yalnızca OPUS-MT ya da NLLB'yi kullanacaksan gerekir.</span></div>`;
   // NVIDIA kart + CTranslate2 biçimli OPUS-MT / NLLB kurulu ama cuBLAS yoksa: ekran kartında çalıştırma önerisi
   const ct2 = ["opus", "nllb"].some((k) => (S.models[k] || {}).is_ready && (S.models[k] || {}).backend === "ct2");
@@ -2157,6 +2159,10 @@ document.addEventListener("click", async (ev) => {
       }
       break;
     }
+    case "torch-discard":
+      if (await askYesNo({ title: "PyTorch", yes: "Sil", danger: true,
+        text: "PyTorch'un yarım kalan indirmesi silinsin mi? Sonra kurarsan baştan iner." }).answer) await call("remove_local_model", "torch");
+      break;
     case "compact-model": call("compact_model", el.dataset.id); break;
     case "quality-pass": call("quality_pass"); break;
     case "update-open": openUpdate(true); break;

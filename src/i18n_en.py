@@ -1072,6 +1072,7 @@ EN = {
     "İlerleme": "Progress",
     "Çeviriler": "Translations",
     "Sürdür (%{0})": "Resume ({0}%)",
+    "PyTorch'un yarım kalan indirmesi silinsin mi? Sonra kurarsan baştan iner.": "Delete the unfinished PyTorch download? If you install it later, it starts from the beginning.",
     "{0} modelinin yarım kalan indirmesi silinsin mi? Sonra indirirsen baştan başlar.": "Delete the unfinished download of {0}? If you download it later, it starts from the beginning.",
     "İnen bölüm duruyor; yeniden indirdiğinde kaldığı yerden sürer.": "The downloaded part is kept; the next download continues where it left off.",
     "Tüm modeller": "All models",

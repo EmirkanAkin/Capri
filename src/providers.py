@@ -559,11 +559,23 @@ def _ct2_status(kind: str) -> Dict[str, Any]:
     expected = sum(size for size, _sha in spec["files"].values())
     return {
         "kind": kind, "label": spec["label"], "dir": str(m_dir), "is_ready": not missing,
+        "partial": total + sum(download.partial_size(m_dir / name) for name in missing) if missing else 0,
         "present_count": len(spec["files"]) - len(missing), "total_files": len(spec["files"]),
         "missing_files": missing, "size_mb": round(total / (1024 * 1024), 1),
         "expected_mb": round(expected / (1024 * 1024), 1), "compact": True, "backend": "ct2",
         "base_url": f"https://huggingface.co/{spec['repo']}",
     }
+
+
+def remove_partial_model(kind: str) -> None:
+    """Yarım kalmış OPUS-MT / NLLB indirmesini siler; kurulu modele dokunmaz."""
+    from engine_common import CT2_MODELS
+    if _ct2_status(kind)["is_ready"]:
+        return
+    m_dir = resolve_model_dir(CT2_MODELS[kind]["dir"])
+    for name in CT2_MODELS[kind]["files"]:
+        (m_dir / name).unlink(missing_ok=True)
+        download.part_path(m_dir / name).unlink(missing_ok=True)
 
 
 def offline_model_dir(kind: str) -> Path:

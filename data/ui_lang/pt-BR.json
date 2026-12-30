@@ -1397,6 +1397,7 @@
 "{0} metin çevrilemedi": "{0} textos não puderam ser traduzidos",
 "{0} model bulundu; listeden seçebilirsin.": "{0} modelos encontrados; você pode escolher na lista.",
 "{0} modeli eksik ({1}/{2} dosya). Yerel Modeller sayfasından indirin.": "Falta o modelo {0} ({1}/{2} arquivos). Baixe-o na página de Modelos Locais.",
+"PyTorch'un yarım kalan indirmesi silinsin mi? Sonra kurarsan baştan iner.": "Excluir o download incompleto do PyTorch? Se você instalar depois, ele será baixado do zero.",
 "{0} modelinin yarım kalan indirmesi silinsin mi? Sonra indirirsen baştan başlar.": "Excluir o download incompleto de {0}? Se você baixar depois, ele começará do zero.",
 "{0} oyun güncellenmiş": "{0} jogos atualizados",
 "{0} oyun klasörüne çıkarıldı; orijinali yedeklendi.": "{0} extraído para a pasta do jogo; o original foi backupado.",

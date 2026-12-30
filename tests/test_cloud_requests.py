@@ -114,8 +114,8 @@ class _Server(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        _Server.bodies.append(body)
-        status, answer, *headers = _Server.reply(body)
+        type(self).bodies.append(body)
+        status, answer, *headers = type(self).reply(body)
         data = json.dumps(answer).encode()
         self.send_response(status)
         for name, value in (headers[0] if headers else {}).items():
@@ -130,15 +130,16 @@ class _Server(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def server(monkeypatch):
-    _Server.bodies = []
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Server)
+    # her testin kendi sınıfı: önceki testin geciken isteği bu testin listesine düşmesin
+    handler = type("Handler", (_Server,), {"bodies": []})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, args=(0.02,), daemon=True).start()
     url = f"http://127.0.0.1:{httpd.server_port}"
     monkeypatch.setattr(providers, "OPENAI_URL", f"{url}/openai")
     monkeypatch.setattr(providers, "ANTHROPIC_URL", f"{url}/claude")
     monkeypatch.setitem(cp.CHAT_PROVIDERS["deepseek"], "base", f"{url}/deepseek")
     monkeypatch.setattr(cr, "_LEARNED", {})
-    yield _Server
+    yield handler
     httpd.shutdown()
 
 

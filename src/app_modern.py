@@ -368,13 +368,12 @@ class CapriBridge(GameAnalysis, TranslationJob, EngineSteps, TranslationQueue, Q
                 fn()
             except Waiting as wait:
                 self._half_waiting(wait)
-            except TranslationCancelled as stop:
+            except (TranslationCancelled, DownloadCancelled) as stop:
                 outcome = self._taskbar.paused
-                self._task_cancelled(label, *stop.args)
-            except DownloadCancelled as stop:
-                outcome = self._taskbar.paused
-                self._task_cancelled(label, "İnen bölüm duruyor; yeniden indirdiğinde kaldığı yerden sürer." if stop.kept
-                                     else "Yarım kalan dosya silindi; istediğinde yeniden indirebilirsin.")
+                kept = getattr(stop, "kept", None)       # yalnızca indirme sırasında durdurulduysa vardır (download.fetch)
+                self._task_cancelled(label, *(stop.args if kept is None else (
+                    "İnen bölüm duruyor; yeniden indirdiğinde kaldığı yerden sürer." if kept
+                    else "Yarım kalan dosya silindi; istediğinde yeniden indirebilirsin.",)))
             except UserError as exc:
                 outcome = self._taskbar.error
                 self._task_failed(label, {"title": f"{label} yapılamadı", "hint": str(exc), "detail": "",

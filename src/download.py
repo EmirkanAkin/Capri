@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import http.client
 import os
 import re
 import ssl
@@ -190,10 +189,9 @@ def fetch(url: str, target: Path, sha256: str, size: int = 0, *, label: str = ""
             except _StartOver:
                 part.unlink()
                 continue
-            except (OSError, http.client.HTTPException, DownloadCancelled) as error:
+            except Exception as error:           # kopan bağlantı ya da durdurma (progress kendi iptal hatasını verebilir)
                 keep = resume
-                if isinstance(error, DownloadCancelled):
-                    error.kept = keep and partial_size(target) > 0
+                error.kept = keep and partial_size(target) > 0  # type: ignore[attr-defined]
                 raise
             if total and done < total:
                 keep = resume
