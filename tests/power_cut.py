@@ -67,7 +67,7 @@ class Disk:
 def disk(cut_at=None):
     """cut_at: kaçıncı değişiklikten sonra kesileceği (None: kesilmez, yalnızca adımlar sayılır)."""
     state = Disk(cut_at)
-    real = {name: getattr(os, name) for name in ("replace", "rename", "unlink", "remove", "mkdir", "rmdir", "fsync")}
+    real = {name: getattr(os, name) for name in ("replace", "rename", "link", "unlink", "remove", "mkdir", "rmdir", "fsync")}
     real_open = builtins.open
 
     def key(path):

@@ -66,7 +66,8 @@ Kullanıcı verisi (`portable_cache/`), indirilen modeller (`model*/`, `models_l
 | `file_journal.py` | Birden çok oyun dosyasını birlikte değiştiren işlerin kaydı: iş yarıda kalırsa oyun açılınca önceki hâline döner. Böyle yeni bir iş `guarded(...)` içinde yapılmalı |
 | `archive_unpack.py` | Oyun arşivini klasöre açma ve geri koyma (RPG Maker ve WOLF ortak) |
 | `progress.py` | Süre ve maliyet tahmini |
-| `updater.py` | Güncelleme denetimi ve uygulama |
+| `updater.py` | Yeni sürümü denetleme, indirme ve doğrulama |
+| `update_install.py` | İndirilen sürümü yerine koyma (`install_staged`), yarıda kalan güncellemeyi açılışta geri alma (`resume`). Öteki modüllerden önce çalışır: yalnızca standart kütüphaneyi kullanan modülleri içe aktarabilir |
 | `user_errors.py` | Hataları kullanıcının anlayacağı dile çevirme; olduğu gibi gösterilen beklenen hata (`UserError`) |
 | `secrets_store.py` | API anahtarları için Windows Kimlik Bilgisi Yöneticisi; anahtarı maskeleme ve günlükten ayıklama |
 | `single_instance.py` | Aynı kurulumun ikinci penceresini engelleme |
@@ -142,6 +143,7 @@ Yeni kod da bunlara uyar; `tests/test_security.py` denetler.
 - Arşivden, yedek ya da kurulum kaydından, paylaşılan yamadan gelen yol `fileio.safe_rel` / `inside` geçmeden kullanılmaz:
   oyun klasörü başkasından gelmiş olabilir.
 - Başka bir program `processes.run` ile açılır; Windows aracının yolu `processes.system_tool` ile bulunur.
+- Oyun klasöründeki resim `Image.open(..., formats=image_text.FORMATS)` ile açılır: nadir biçim okuyucuları çalışmaz.
 - API anahtarı şifresiz (http) bağlantıyla yalnızca bu bilgisayara ya da yerel ağa gönderilir.
 - CSV'ye yazılan hücre `patch_safety.csv_cell` geçer: tablo programı metni formül olarak çalıştırmaz.
 

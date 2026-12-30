@@ -59,6 +59,15 @@ def test_every_library_is_pinned_with_its_hash():
         assert path.read_text(encoding="utf-8").startswith("# -*- coding: utf-8 -*-"), path.name
 
 
+def test_libraries_with_known_holes_do_not_come_back():
+    """Güvenlik açığı kapanan ilk sürümler (osv.dev); kilit dosyası bunların altına inemez."""
+    import build_exe
+    from updater import parse_version
+    locked = build_exe.locked_versions()
+    for name, first_safe in {"pillow": "13.0.0", "certifi": "2026.10.19", "setuptools": "84.1.0"}.items():
+        assert parse_version(locked[name]) >= parse_version(first_safe), name
+
+
 def test_local_model_versions_match_what_the_app_installs():
     import gpu_runtime
     wanted = {name: version for name, version, _module in gpu_runtime.PACKAGES}
@@ -82,8 +91,8 @@ def test_build_stops_when_a_library_differs(monkeypatch):
     have = dict(build_exe.locked_versions())
     monkeypatch.setattr(build_exe, "installed_versions", lambda: have)
     build_exe.check_environment()
-    have["pillow"] = "13.0.0"
-    with pytest.raises(SystemExit, match="pillow 13.0.0"):
+    have["pillow"] = "0.0.1"
+    with pytest.raises(SystemExit, match="pillow 0.0.1"):
         build_exe.check_environment()
 
 

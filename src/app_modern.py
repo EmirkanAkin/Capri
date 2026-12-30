@@ -26,6 +26,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import paths
 paths.harden_stdio()        # öteki modüllerden önce: konsolsuz exe'de yazdırmak hata vermesin
+if __name__ == "__main__" and paths.FROZEN and "--apply-update" not in sys.argv and sys.argv[1:2] != ["-m"]:
+    import update_install
+    if update_install.resume():     # yarıda kalmış güncelleme: öteki modüller karışık sürümden yüklenmeden geri alınır
+        sys.exit(0)
 
 import cloud_models
 import gemini_translate
@@ -831,8 +835,8 @@ def main() -> None:
 
 if __name__ == "__main__":
     if "--apply-update" in sys.argv:          # güncelleme yardımcısı: pencere açmadan dosyaları değiştirir
-        import updater
-        sys.exit(updater.run_helper(sys.argv))
+        import update_install
+        sys.exit(update_install.run_helper(sys.argv))
     if sys.argv[1:3] == ["-m", "rpycdec"]:   # exe'de sys.executable Capri.exe'dir: ikinci pencere açılmasın
         import runpy
         sys.argv = ["rpycdec", *sys.argv[3:]]

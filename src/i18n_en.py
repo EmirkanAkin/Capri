@@ -392,6 +392,11 @@ EN = {
     "Değişiklikleri görmek ve tek tıkla kurmak için Güncelle'ye bas.": "Press Update to see the changes and install in one click.",
     "Yenilikleri görmek için güncelleme penceresini aç.": "Open the update window to see what's new.",
     "Güncelleme uygulanamadı": "The update couldn't be applied", "Önceki sürüm olduğu gibi duruyor. Ayrıntı: {0}": "The previous version is unchanged. Details: {0}",
+    "Güncelleme yarıda kalmıştı": "The update was interrupted", "Güncelleme geri alınamadı": "The update couldn't be undone",
+    "Güncelleme bitmeden Capri ya da bilgisayar kapanmış. Önceki sürüm geri yüklendi; güncellemeyi yeniden başlatabilirsin.":
+        "Capri or the computer shut down before the update finished. The previous version was restored; you can start the update again.",
+    "Capri'nin bazı dosyaları kullanımda. Bilgisayarı yeniden başlatıp Capri'yi aç; geri alma o zaman tamamlanır.":
+        "Some Capri files are in use. Restart the computer and open Capri; it will finish undoing the update then.",
     "İndirilen paket eksik; güncelleme uygulanmadı. Daha sonra tekrar dene.": "The downloaded package is incomplete; the update wasn't applied. Try again later.",
     "Kurulacak bir güncelleme yok.": "There's no update to install.", "Kaynak koddan çalışıyorsun; güncellemek için 'git pull' kullan.":
         "You're running from source; use 'git pull' to update.",

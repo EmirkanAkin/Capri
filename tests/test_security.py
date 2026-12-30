@@ -253,3 +253,29 @@ def test_key_is_not_sent_in_clear_to_the_internet(url, allowed):
             cloud_providers._headers(cfg, "custom")
         cloud_providers.extra(cfg, "custom")["key"] = ""
         assert "Authorization" not in cloud_providers._headers(cfg, "custom")
+
+
+@pytest.mark.parametrize("kind", ["TIFF", "PPM", "ICO", "PCX", "SGI", "TGA"])
+def test_rare_picture_formats_are_not_opened(tmp_path, monkeypatch, kind):
+    """Uzantısı .png olan nadir biçimli dosya, Pillow'un az denenmiş okuyucularına ulaşmamalı."""
+    import image_text
+    import library
+    from PIL import Image
+    monkeypatch.setattr(library, "ART_DIR", tmp_path / "art")
+    path = tmp_path / "title.png"
+    Image.new("RGB", (200, 100), "red").save(path, kind)
+    assert image_text.load(path) is None
+    library._art_url(path, "poster")
+    assert not list((tmp_path / "art").glob("*.jpg")), "kapak bu dosyadan üretilmez"
+
+
+@pytest.mark.parametrize("kind", ["PNG", "JPEG", "WEBP", "BMP", "GIF"])
+def test_common_pictures_open_whatever_their_extension(tmp_path, monkeypatch, kind):
+    import image_text
+    import library
+    from PIL import Image
+    monkeypatch.setattr(library, "ART_DIR", tmp_path / "art")
+    path = tmp_path / "title.png"
+    Image.new("RGB", (200, 100), "red").save(path, kind)
+    assert image_text.load(path).size == (200, 100)
+    assert library._art_url(path, "poster").endswith(".jpg") and list((tmp_path / "art").glob("*.jpg"))

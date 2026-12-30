@@ -839,66 +839,7 @@ def test_second_instance_does_not_share_ui_port():
     assert app_modern.free_ui_port(busy) == busy, "boşsa aynı port kullanılmalı (yerel veriler adrese bağlı)"
 
 
-# ── Güncelleyici: konsolsuz, yarım kalmayan kurulum ──────────────────────────
-def _staged(tmp_path, files):
-    staged = tmp_path / "staged"
-    for rel, data in files.items():
-        (staged / rel).parent.mkdir(parents=True, exist_ok=True)
-        (staged / rel).write_bytes(data)
-    return staged
-
-
-def test_install_staged_replaces_files_and_keeps_user_data(tmp_path):
-    import updater
-    app = tmp_path / "app"
-    (app / "_internal").mkdir(parents=True)
-    (app / "Capri.exe").write_bytes(b"old")
-    (app / "_internal" / "a.dll").write_bytes(b"old")
-    (app / "portable_cache").mkdir()
-    (app / "portable_cache" / "settings.json").write_text("{}", encoding="utf-8")
-    staged = _staged(tmp_path, {"Capri.exe": b"new", "_internal/a.dll": b"new", "_internal/b.dll": b"new",
-                                "portable_cache/settings.json": b"EZME", "data/glossary.json": b"EZME"})
-    assert updater.install_staged(staged, app, log=lambda s: None) == 3
-    assert (app / "Capri.exe").read_bytes() == b"new" and (app / "_internal" / "b.dll").read_bytes() == b"new"
-    assert (app / "portable_cache" / "settings.json").read_text(encoding="utf-8") == "{}" and not (app / "data").exists()
-    assert not list(app.rglob("*.capri-*")), "geçici dosya kalmamalı"
-
-
-def test_install_staged_rolls_back_when_a_file_stays_locked(tmp_path, monkeypatch):
-    import os
-    import updater
-    app = tmp_path / "app"
-    app.mkdir()
-    (app / "Capri.exe").write_bytes(b"old-exe")
-    (app / "z.dll").write_bytes(b"old-dll")
-    staged = _staged(tmp_path, {"Capri.exe": b"new-exe", "z.dll": b"new-dll"})
-    real_replace = os.replace
-
-    def locked(src, dst):
-        if str(src).endswith("z.dll"):
-            raise PermissionError("kilitli")
-        return real_replace(src, dst)
-
-    monkeypatch.setattr(updater.os, "replace", locked)
-    monkeypatch.setattr(updater, "_retry", lambda action, seconds=15: action())
-    with pytest.raises(PermissionError):
-        updater.install_staged(staged, app, log=lambda s: None)
-    monkeypatch.setattr(updater.os, "replace", real_replace)
-    assert (app / "Capri.exe").read_bytes() == b"old-exe" and (app / "z.dll").read_bytes() == b"old-dll", "yarım güncelleme kalmamalı"
-    assert not list(app.glob("*.capri-new"))
-
-
-def test_update_result_is_reported_once_and_cleaned(tmp_path, monkeypatch):
-    import updater
-    monkeypatch.setattr(updater, "STAGING_DIR", tmp_path / "portable_cache" / "update")
-    (tmp_path / "portable_cache" / "update" / "9.9.9").mkdir(parents=True)
-    (tmp_path / "x.capri-old").write_bytes(b"x")
-    (tmp_path / "portable_cache" / updater.RESULT_FILE).write_text('{"ok": true, "to": "9.9.9"}', encoding="utf-8")
-    assert updater.take_result(tmp_path) == {"ok": True, "to": "9.9.9"}
-    assert updater.take_result(tmp_path) is None
-    assert not (tmp_path / "portable_cache" / "update").exists() and not (tmp_path / "x.capri-old").exists()
-
-
+# ── Güncelleyici: konsolsuz kurulum (dosyaların yerine konması: test_update_install.py) ──
 def test_apply_update_uses_helper_not_batch_file(tmp_path, monkeypatch):
     import subprocess
     import updater

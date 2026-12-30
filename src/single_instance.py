@@ -43,6 +43,16 @@ def acquire(app_dir: Path, data_dir: Path) -> bool:
     return True
 
 
+def release() -> None:
+    """Kilidi bırakır: bu süreç yerine başka bir Capri açılacak."""
+    global _handle
+    if _handle:
+        close = ctypes.windll.kernel32.CloseHandle
+        close.argtypes = [wt.HANDLE]
+        close(_handle)
+    _handle = None
+
+
 def _windows_of(pid: int) -> list[int]:
     user32 = ctypes.windll.user32
     found: list[int] = []

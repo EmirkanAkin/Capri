@@ -249,8 +249,8 @@ def test_stopping_a_model_download_is_not_reported_as_an_error(tmp_path, monkeyp
 
 
 def test_app_update_keeps_downloaded_models():
-    import updater
-    assert {"models_llm", "tools"} <= set(updater.PROTECTED), "güncelleme indirilen modelleri silmez"
+    import update_install
+    assert {"models_llm", "tools"} <= set(update_install.PROTECTED), "güncelleme indirilen modelleri silmez"
 
 
 def test_recommendation_does_not_wait_for_background_gpu_detection(tmp_path, monkeypatch):

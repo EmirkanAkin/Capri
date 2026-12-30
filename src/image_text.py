@@ -22,6 +22,9 @@ from typing import Callable, List, Optional, Tuple
 import text_discovery as td
 
 EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".rpgmvp", ".png_")
+# Oyun klasöründeki resme güvenilmez: Pillow'un nadir biçim okuyucuları (TIFF, FPX, PSD…) hiç çalıştırılmaz.
+# Uzantısı yanlış olan resim (PNG adıyla JPEG) yine açılır.
+FORMATS = ("PNG", "JPEG", "WEBP", "BMP", "GIF")
 _PNG_START = bytes.fromhex("89504e470d0a1a0a0000000d49484452")
 # Yazı taşımayan resim klasörleri: karakter, zemin ve efekt sayfaları
 _SKIP_DIRS = {"_capri_backups", "tilesets", "characters", "faces", "sv_actors", "sv_enemies", "enemies", "animations",
@@ -61,7 +64,7 @@ def load(path: Path) -> Optional[object]:
         data = path.read_bytes()
         if path.suffix.lower() in (".rpgmvp", ".png_"):
             data = _PNG_START + data[32:]
-        image = Image.open(io.BytesIO(data))
+        image = Image.open(io.BytesIO(data), formats=FORMATS)
         if image.width < 60 or image.height < 16 or image.width * image.height > 40_000_000:
             return None
         image = image.convert("RGBA")

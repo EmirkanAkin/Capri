@@ -72,6 +72,12 @@ def _read(path: Path) -> Optional[Dict]:
     return data
 
 
+def pending(root: Path, name: str) -> Optional[Dict]:
+    """Yarıda kalmış işin kaydı; yoksa None."""
+    path = journal_path(root, name)
+    return _read(path) if path.is_file() else None
+
+
 def _undo(root: Path, data: Dict, only: Optional[Iterable[str]] = None, foreign: Foreign = _foreign,
           log: LogFn = print) -> int:
     """Kayıttaki değişiklikleri (only verilirse yalnızca o yolları) geri alır. Yarıda kalırsa yeniden çağrılabilir."""
@@ -222,4 +228,4 @@ def recover(root: Path, foreign: Optional[Dict[str, Foreign]] = None, log: LogFn
     return done
 
 
-__all__ = ["guarded", "recover", "journal_path", "scratch", "remove_empty", "new_folders", "BACKUPS", "SUFFIX", "KEPT_ASIDE"]
+__all__ = ["guarded", "recover", "pending", "journal_path", "scratch", "remove_empty", "new_folders", "BACKUPS", "SUFFIX", "KEPT_ASIDE"]

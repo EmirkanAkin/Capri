@@ -111,17 +111,25 @@ class Startup:
 
     def _report_update_result(self) -> None:
         """Güncelleme yardımcısının bıraktığı sonucu bildirir; artıkları temizler."""
-        import updater
-        result = updater.take_result()
+        import update_install
+        result = update_install.take_result()
         if not result:
             return
         if result.get("ok"):
             self._notify(f"Capri {result.get('to', self._app_version)} sürümüne güncellendi",
                          "Yenilikleri görmek için güncelleme penceresini aç.", "ok", "download", {"label": "Yenilikler", "update": True})
+        elif result.get("interrupted"):
+            self._notify("Güncelleme yarıda kalmıştı", "Güncelleme bitmeden Capri ya da bilgisayar kapanmış. Önceki sürüm geri "
+                         "yüklendi; güncellemeyi yeniden başlatabilirsin.", "warn", "undo")
+        elif result.get("stuck"):
+            self._notify("Güncelleme geri alınamadı", "Capri'nin bazı dosyaları kullanımda. Bilgisayarı yeniden başlatıp "
+                         "Capri'yi aç; geri alma o zaman tamamlanır.", "error", "alert", {"label": "Teknik günlük", "page": "log"})
+            self._log(f"Güncelleme geri alınamadı: {result.get('error')}")
         else:
             self._notify("Güncelleme uygulanamadı", f"Önceki sürüm olduğu gibi duruyor. Ayrıntı: {result.get('error', '')}",
                          "error", "alert", {"label": "Teknik günlük", "page": "log"})
             self._log(f"Güncelleme hatası: {result.get('error')}")
+
     @staticmethod
     def _preload_engines() -> None:
         """İlk oyun açılışı beklemesin: ağır motor modülleri arayüz açıldıktan sonra arka planda yüklenir."""

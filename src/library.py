@@ -358,7 +358,8 @@ def _art_url(path: Path, kind: str) -> Optional[str]:
     if not cached.is_file():
         try:
             from PIL import Image, ImageOps
-            with Image.open(path) as img:
+            from image_text import FORMATS
+            with Image.open(path, formats=FORMATS) as img:
                 img = img.convert("RGB")
                 if kind == "poster":
                     img = ImageOps.fit(img, POSTER_SIZE, Image.LANCZOS)

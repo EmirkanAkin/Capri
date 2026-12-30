@@ -1,5 +1,16 @@
 # Capri — Değişim Günlüğü
 
+## Yayımlanmadı
+### Güvenlik ve sağlamlık
+- **Güncelleme Capri'nin dosyasını kaybettirmiyor.** Kurulum sırasında yeni bir dosya kilitliyse (ör. antivirüs) eskisi
+  geri konmuyor, sonraki açılışta yedeği de siliniyordu. Artık ya bütün dosyalar yenileniyor ya da hepsi eski hâlinde
+  kalıyor; bir dosyanın tek kopyası hiçbir durumda silinmiyor.
+- **Güncelleme sırasında elektrik kesilirse** Capri bir sonraki açılışta önceki sürümüne dönüp yeniden başlıyor ve durumu
+  bildiriyor. Güncelleme sürerken Capri ikinci kez açılamıyor.
+- **Pillow 13 ve yeni certifi.** Resim kitaplığının ve sertifika listesinin güvenlik açığı bilinen sürümleri değişti.
+- **Oyun resimlerinde yalnızca yaygın biçimler açılıyor** (PNG, JPEG, WebP, BMP, GIF); uzantısı değiştirilmiş nadir
+  biçimler okunmuyor.
+
 ## [1.2.0] - 2026-12-29
 ### Bulut motorları
 - **Claude, OpenAI ve DeepSeek yeni modellerle çalışıyor.** Önceden seçili gelen modeller kapandı ya da kapanmak üzere.
