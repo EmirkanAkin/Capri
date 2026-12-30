@@ -7,8 +7,8 @@
 **Oyunları yapay zekâyla Türkçeye (ve 16 dile daha) çeviren masaüstü uygulaması.**
 
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
-[![Son sürüm](https://img.shields.io/github/v/release/EmirkanAkin/Capri-Ceviri-Araci?label=son%20s%C3%BCr%C3%BCm&color=dfe86b)](https://github.com/EmirkanAkin/Capri-Ceviri-Araci/releases/latest)
-[![Testler](https://github.com/EmirkanAkin/Capri-Ceviri-Araci/actions/workflows/test.yml/badge.svg)](https://github.com/EmirkanAkin/Capri-Ceviri-Araci/actions/workflows/test.yml)
+[![Son sürüm](https://img.shields.io/github/v/release/EmirkanAkin/Capri?label=son%20s%C3%BCr%C3%BCm&color=dfe86b)](https://github.com/EmirkanAkin/Capri/releases/latest)
+[![Testler](https://github.com/EmirkanAkin/Capri/actions/workflows/test.yml/badge.svg)](https://github.com/EmirkanAkin/Capri/actions/workflows/test.yml)
 
 <img src="docs/media/studio.png" width="860" alt="Capri Stüdyo sayfası">
 
@@ -45,7 +45,7 @@
 Arayüz dokuz dilde kullanılabilir; koyu ve açık teması, yazı boyutu ayarı ve tam klavye desteği vardır.
 
 ## İndir
-1. **[Capri-win64.zip](https://github.com/EmirkanAkin/Capri-Ceviri-Araci/releases/latest/download/Capri-win64.zip)**
+1. **[Capri-win64.zip](https://github.com/EmirkanAkin/Capri/releases/latest/download/Capri-win64.zip)**
    dosyasını indir, istediğin klasöre aç ve **`Capri.exe`**'yi çalıştır. Kurulum gerekmez.
 2. **Çeviri motorları**'na bir API anahtarı gir (Gemini'nin ücretsiz anahtarı yeter) ya da **Yerel modeller**'den
    internetsiz bir model indir.
@@ -105,8 +105,8 @@ açabilirsin.
 
 ## Geliştirme
 ```bash
-git clone https://github.com/EmirkanAkin/Capri-Ceviri-Araci.git
-cd Capri-Ceviri-Araci
+git clone https://github.com/EmirkanAkin/Capri.git
+cd Capri
 pip install --require-hashes -r requirements-lock.txt   # Python 3.11, denenmiş kesin sürümler
 pythonw Capri.pyw                   # kaynak koddan çalıştır
 python -m pytest -m "not slow"      # testler ve kod denetimi

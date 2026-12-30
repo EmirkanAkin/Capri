@@ -36,4 +36,4 @@ Adımlar [README'de](../README.md#kaldırma) ve paketteki `BENIOKU.txt` dosyası
 
 ## Sorun bildirme
 İmzalı bir dosyanın zararlı olduğunu ya da bu politikaya uymadığını düşünüyorsan
-[GitHub'da bildir](https://github.com/EmirkanAkin/Capri-Ceviri-Araci/issues).
+[GitHub'da bildir](https://github.com/EmirkanAkin/Capri/issues).
