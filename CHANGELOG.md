@@ -1,6 +1,6 @@
 # Capri — Değişim Günlüğü
 
-## Yayımlanmadı
+## [1.2.1] - 2026-12-30
 ### Güvenlik ve sağlamlık
 - **Güncelleme Capri'nin dosyasını kaybettirmiyor.** Kurulum sırasında yeni bir dosya kilitliyse (ör. antivirüs) eskisi
   geri konmuyor, sonraki açılışta yedeği de siliniyordu. Artık ya bütün dosyalar yenileniyor ya da hepsi eski hâlinde

@@ -403,16 +403,15 @@ EN = {
     "Yeni sürüm çıkınca Capri haber verir ve tek tıkla günceller; ayarların korunur.": "Capri tells you when a new version is out and updates with one click; your settings are kept.",
 
     # ── Sürüm notları (WHATS_NEW) ──────────────────────────────────────────
-    "Claude, OpenAI ve DeepSeek yeni modellere geçti; kapanacak model önceden bildiriliyor": "Claude, OpenAI and DeepSeek use their new models; you're warned before a model shuts down",
-    "Arada İngilizce kalan kısa satırlar ve tek sözcükler de çevriliyor": "Short lines and single words that used to stay in English are translated too",
-    "Model konuşanı, karakterleri ve komşu satırları görüyor: çeviriler daha tutarlı": "The model sees the speaker, characters and nearby lines, so translations are more consistent",
-    "Oyunun yeni sürümü başka klasörde olsa da eski çevirin kullanılıyor": "Your earlier translation is reused even if the game's new version is in another folder",
-    "Oyunlar İngilizceye de çevrilebiliyor": "Games can now be translated into English too",
-    "RPG Maker 2000 / 2003 desteği; Unity ve Godot'ta daha çok dosya çevriliyor": "RPG Maker 2000 / 2003 support; more files are translated in Unity and Godot",
-    "Analiz, neyin neden çevrilemediğini de gösteriyor": "The analysis also shows what can't be translated, and why",
-    "Ekran çevirisi akan yazıyı bekliyor ve çeviriyi yazının üstünde gösterebiliyor": "Screen translation waits for scrolling text and can show the translation over the original",
-    "Yarı fiyatına toplu çeviri ve daha iyi yerel modeller (Hy-MT3)": "Batch translation at half price, and better local models (Hy-MT3)",
-    "Hazırlık yarıda kesilirse oyun, Capri'de yeniden açılınca onarılıyor": "If preparation is interrupted, the game is repaired when you open it in Capri again",
+    "Güncelleme yarıda kalırsa Capri önceki sürümüne dönüyor; hiçbir dosya kaybolmuyor": "If an update is interrupted, Capri returns to the previous version; no file is lost",
+    "Yarıda kalan model indirmesi kaldığı yerden sürüyor": "An interrupted model download continues where it left off",
+    "Tek bozuk arşiv yüzünden oyun tanınmaz olmuyor; yalnızca o dosya atlanıyor": "One damaged archive no longer makes a game unrecognizable; only that file is skipped",
+    "Stüdyo'da düğmeler tek satırda; kalanı “Diğer” menüsünde": "Studio buttons fit on one line; the rest are in the “More” menu",
+    "Arama I, İ, ı ve i harflerini ayırmıyor; uzun sözlükte anında yanıt veriyor": "Search treats I, İ, ı and i as the same letter and is instant in long glossaries",
+    "Pencereler Esc ile kapanıyor; klavye ve ekran okuyucuyla kullanmak kolaylaştı": "Dialogs close with Esc; keyboard and screen reader use is easier",
+    "Yanıtlanmayan onay penceresi ekranda takılı kalmıyor": "An unanswered confirmation no longer stays stuck on the screen",
+    "Oyunu kütüphaneden kaldırmadan önce soruluyor": "Capri asks before removing a game from the library",
+    "Yerel model sunucusunu yalnızca Capri kullanabiliyor": "Only Capri can use the local model server",
 
     # ── Rehber ─────────────────────────────────────────────────────────────
     "1 · Oyunu ekle": "1 · Add the game", "2 · Motoru seç": "2 · Choose the engine", "3 · Çevir, durdur, devam et": "3 · Translate, stop, continue",

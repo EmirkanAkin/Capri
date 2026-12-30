@@ -73,25 +73,24 @@ from ui_channel import UiChannel
 from ui_language import UiLanguage
 from user_errors import UserError, describe_error
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 SOUNDS_DIR = RES_DIR / "assets"
 gpu_runtime.activate()  # exe sürümünde sonradan kurulan PyTorch ortamı
 project_store.DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 # Güncelleme penceresinde ve GitHub sürüm notunda gösterilir; ayrıntılar CHANGELOG.md'de. Her sürümde yenilenmeli:
 # WHATS_NEW_VERSION, APP_VERSION'la aynı değilse sürüm derlemesi durur (build_exe.py --check-tag).
-WHATS_NEW_VERSION = "1.2.0"
+WHATS_NEW_VERSION = "1.2.1"
 WHATS_NEW = [
-    "Claude, OpenAI ve DeepSeek yeni modellere geçti; kapanacak model önceden bildiriliyor",
-    "Arada İngilizce kalan kısa satırlar ve tek sözcükler de çevriliyor",
-    "Model konuşanı, karakterleri ve komşu satırları görüyor: çeviriler daha tutarlı",
-    "Oyunun yeni sürümü başka klasörde olsa da eski çevirin kullanılıyor",
-    "Oyunlar İngilizceye de çevrilebiliyor",
-    "RPG Maker 2000 / 2003 desteği; Unity ve Godot'ta daha çok dosya çevriliyor",
-    "Analiz, neyin neden çevrilemediğini de gösteriyor",
-    "Ekran çevirisi akan yazıyı bekliyor ve çeviriyi yazının üstünde gösterebiliyor",
-    "Yarı fiyatına toplu çeviri ve daha iyi yerel modeller (Hy-MT3)",
-    "Hazırlık yarıda kesilirse oyun, Capri'de yeniden açılınca onarılıyor",
+    "Güncelleme yarıda kalırsa Capri önceki sürümüne dönüyor; hiçbir dosya kaybolmuyor",
+    "Yarıda kalan model indirmesi kaldığı yerden sürüyor",
+    "Tek bozuk arşiv yüzünden oyun tanınmaz olmuyor; yalnızca o dosya atlanıyor",
+    "Stüdyo'da düğmeler tek satırda; kalanı “Diğer” menüsünde",
+    "Arama I, İ, ı ve i harflerini ayırmıyor; uzun sözlükte anında yanıt veriyor",
+    "Pencereler Esc ile kapanıyor; klavye ve ekran okuyucuyla kullanmak kolaylaştı",
+    "Yanıtlanmayan onay penceresi ekranda takılı kalmıyor",
+    "Oyunu kütüphaneden kaldırmadan önce soruluyor",
+    "Yerel model sunucusunu yalnızca Capri kullanabiliyor",
 ]
 UI_PORT = 42001
 QUEUE_ASK_TIMEOUT = 60      # toplu çeviride onay sorusu en çok bu kadar bekler
