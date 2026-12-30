@@ -21,7 +21,7 @@ import zlib
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Tuple
 
-from fileio import atomic_write, inside
+from fileio import atomic_write, inside, parsing
 
 LogFn = Callable[[str], None]
 
@@ -236,15 +236,15 @@ class AsarContainer(Container):
 
     def __init__(self, path: Path):
         super().__init__(path)
-        with open(self.path, "rb") as f:
+        self._files: Dict[str, dict] = {}
+        with parsing(self.path), open(self.path, "rb") as f:
             head = f.read(16)
             if len(head) < 16:
                 raise ValueError("asar başlığı eksik")
             _size_pickle, header_pickle, _payload, json_len = struct.unpack("<IIII", head)
             self.header = json.loads(f.read(json_len).decode("utf-8"))
-        self.base = 8 + header_pickle
-        self._files: Dict[str, dict] = {}
-        self._walk(self.header, "")
+            self.base = 8 + header_pickle
+            self._walk(self.header, "")
 
     def _walk(self, node: dict, prefix: str) -> None:
         for name, entry in (node.get("files") or {}).items():
@@ -322,6 +322,10 @@ class Xp3Archive:
         self.path = Path(path)
         self.entries: Dict[str, List[Tuple[int, int, int, int]]] = {}      # ad → [(bayrak, konum, boy, paketli boy)]
         self.protected: Dict[str, bool] = {}
+        with parsing(self.path):
+            self._parse(self._index())
+
+    def _index(self) -> bytes:
         with open(self.path, "rb") as f:
             if f.read(11) != XP3_MAGIC:
                 raise ValueError("xp3 değil")
@@ -334,15 +338,13 @@ class Xp3Archive:
                 index_offset = struct.unpack("<Q", f.read(8))[0]
             f.seek(index_offset)
             flag = f.read(1)[0]
-            if flag & 0x07 == 1:
-                packed, size = struct.unpack("<QQ", f.read(16))
-                index = zlib.decompress(f.read(packed))
-                if len(index) != size:
-                    raise ValueError("xp3 dizini bozuk")
-            else:
-                size = struct.unpack("<Q", f.read(8))[0]
-                index = f.read(size)
-        self._parse(index)
+            if flag & 0x07 != 1:
+                return f.read(struct.unpack("<Q", f.read(8))[0])
+            packed, size = struct.unpack("<QQ", f.read(16))
+            index = zlib.decompress(f.read(packed))
+            if len(index) != size:
+                raise ValueError("xp3 dizini bozuk")
+            return index
 
     @staticmethod
     def _chunks(data: bytes):

@@ -25,6 +25,8 @@ function fmtDur(sec) {
   return `${Math.floor(t / 3600)} sa${m ? ` ${m} dk` : ""}`;
 }
 const keyOf = (path) => String(path || "").toLowerCase();
+/* Aramada büyük / küçük harf ve I / İ / ı / i ayrımı yok: oyun adının dili bilinmez (Python: languages.search_key). */
+const fold = (text) => String(text ?? "").normalize("NFC").replace(/[Iİı]/g, "i").toLowerCase();
 
 // Kütüphane sekmeleri: projenin çeviri durumuna göre
 const STATUS_FILTERS = [["all", "Tümü"], ["done", "Çevrilen"], ["progress", "Devam eden"], ["new", "Çevrilmeyen"]];
@@ -118,6 +120,7 @@ const HANDLERS = {
   models: (m) => { S.models = m; renderModels(); renderProviders(); },
   backups: (list) => renderBackups(list),
   confirm: (d) => openConfirm(d),
+  confirm_close: (d) => closeConfirm(d.id),
   scan: (d) => { S.scan = d; later(renderScan); },
   queue: (q) => { setQueue(q); if ((q.items || []).length) S.queueOpen = true; later(renderQueue); later(syncQueueButtons); },
   update: (info) => { S.update = info; $("#updateDot").classList.toggle("hidden", !info.available); renderUpdate(); },
@@ -186,6 +189,75 @@ const viewH = () => innerHeight / uiZoom();
 function zbox(el) {
   const r = el.getBoundingClientRect(), z = uiZoom();
   return { left: r.left / z, top: r.top / z, right: r.right / z, bottom: r.bottom / z, width: r.width / z, height: r.height / z };
+}
+
+/* ── Pencereler ────────────────────────────────────────────────────── */
+/* Bütün pencereler openDialog ile açılır: başlığıyla adlandırılır, Tab içinde döner, Esc vazgeçer, kapanınca odak eski
+   yerine döner. canDismiss: Esc'in ve dışarı tıklamanın o an kapatıp kapatamayacağı. */
+const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])";
+const dialogs = [];                                          /* açık pencereler, en üstteki sonda */
+let dialogCount = 0;
+function openDialog(html, { cls = "", wrapCls = "", id = "", focus = "", backdrop = false, canDismiss = () => true, onClose = () => {} } = {}) {
+  const wrap = document.createElement("div"), back = document.activeElement;
+  wrap.className = `modal-wrap ${wrapCls}`.trim();
+  if (id) wrap.id = id;
+  wrap.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
+  const box = wrap.firstElementChild, title = $("h3", box);
+  title.id = `dialogTitle${++dialogCount}`;
+  box.setAttribute("aria-labelledby", title.id);
+  const dialog = {
+    wrap, box,
+    close(value) {
+      const i = dialogs.indexOf(dialog);
+      if (i < 0) return;
+      dialogs.splice(i, 1);
+      wrap.remove();
+      if (i === dialogs.length && back && back.isConnected) back.focus({ preventScroll: true });
+      onClose(value);
+    },
+    dismiss() { if (canDismiss()) dialog.close(); },
+  };
+  if (backdrop) wrap.addEventListener("click", (ev) => { if (ev.target === wrap) dialog.dismiss(); });
+  dialogs.push(dialog);
+  document.body.appendChild(wrap);
+  ((focus && $(focus, box)) || box).focus();
+  return dialog;
+}
+document.addEventListener("keydown", (ev) => {
+  const top = dialogs[dialogs.length - 1];
+  if (!top || S.tour != null) return;
+  if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); top.dismiss(); return; }
+  if (ev.ctrlKey && "kobs".includes(ev.key.toLowerCase())) { ev.preventDefault(); ev.stopPropagation(); return; }   // arkadaki sayfanın kısayolları
+  if (ev.key !== "Tab") return;
+  const items = $$(FOCUSABLE, top.box).filter((el) => !el.disabled && el.checkVisibility());
+  const at = items.indexOf(document.activeElement), edge = ev.shiftKey ? 0 : items.length - 1;
+  if (at >= 0 && at !== edge) return;
+  ev.preventDefault();
+  (items[ev.shiftKey ? items.length - 1 : 0] || top.box).focus();
+}, true);
+
+/* Evet / hayır sorusu. answer: kullanıcının yanıtı (Esc ve Vazgeç: false). danger: geri alınamayan iş; odak Vazgeç'te başlar. */
+function askYesNo({ title, text, yes = "Onayla", danger = false }) {
+  let answered;
+  const answer = new Promise((resolve) => { answered = resolve; });
+  const dialog = openDialog(`<h3>${esc(title)}</h3><p>${esc(text)}</p>
+    <div class="row-actions"><button class="btn" data-answer="0">Vazgeç</button><button class="btn ${danger ? "danger" : "lime"}" data-answer="1">${esc(yes)}</button></div>`,
+    { focus: `[data-answer="${danger ? 0 : 1}"]`, onClose: (value) => answered(value === true) });
+  dialog.box.addEventListener("click", (ev) => { const b = ev.target.closest("[data-answer]"); if (b) dialog.close(b.dataset.answer === "1"); });
+  return { answer, dialog };
+}
+
+/* Python'un sorduğu soru: yanıt gelmeden süresi dolar ya da iş durdurulursa pencereyi Python kapatır (confirm_close). */
+const questions = new Map();
+function openConfirm({ id, title, text }) {
+  const { answer, dialog } = askYesNo({ title, text });
+  questions.set(id, dialog);
+  answer.then((yes) => { if (questions.delete(id)) call("answer_confirm", id, yes); });
+}
+function closeConfirm(id) {
+  const dialog = questions.get(id);
+  questions.delete(id);
+  if (dialog) dialog.close();
 }
 
 /* ── Gezinme ───────────────────────────────────────────────────────── */
@@ -583,9 +655,9 @@ function upsertProject(p) {
 }
 
 function filtered() {
-  const q = S.search.trim().toLocaleLowerCase("tr-TR");
+  const q = fold(S.search.trim());
   return S.projects.filter((p) => (S.filter === "all" || statusGroup(p) === S.filter) &&
-    (!q || p.title.toLocaleLowerCase("tr-TR").includes(q) || keyOf(p.path).includes(q)));
+    (!q || fold(p.title).includes(q) || fold(p.path).includes(q)));
 }
 
 function filtersHtml() {
@@ -665,14 +737,12 @@ async function openScriptPicker() {
   if (!files.length) { toast({ title: "Çevrilecek dosya bulunamadı", tone: "warn" }); return; }
   const renpy = files.some((f) => f.size !== undefined);
   const kb = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1).replace(".", ",")} MB` : `${fmt(Math.max(1, Math.round(n / 1024)))} KB`;
-  const wrap = document.createElement("div");
-  wrap.className = "modal-wrap";
-  wrap.innerHTML = `<div class="modal pick-modal" role="dialog" aria-modal="true"><h3>Çevrilecek dosyaları seç</h3>
+  const { wrap, close } = openDialog(`<h3>Çevrilecek dosyaları seç</h3>
     <p>Yalnızca seçtiğin dosyaların satırları çevrilir. Kalanı sonra "Kaldığı yerden devam et" ile çevrilir; çevrilen satırlar için yeniden ödemezsin.</p>
     ${renpy ? `<p>Oyunun ortak menü metinleri her zaman çevrilir.</p>` : ""}
     <div class="pick-tools"><button class="btn sm" data-pick-all="1">Tümünü seç</button><button class="btn sm" data-pick-all="0">Hiçbirini</button><span class="pick-count"></span></div>
     <div class="pick-list">${files.map((f) => `<label class="pick-row"><input type="checkbox" value="${esc(f.name)}"><span class="pick-name"><span data-no-i18n>${esc(f.name)}</span>${f.label ? ` <span class="pick-label" data-no-i18n>${esc(f.label)}</span>` : ""}</span><span class="pick-size">${f.lines !== undefined ? `${fmt(f.lines)} satır` : kb(f.size)}</span></label>`).join("")}</div>
-    <div class="row-actions"><button class="btn" data-pick-cancel>Vazgeç</button><button class="btn lime" data-pick-go disabled>${icon("play")}Seçilenleri çevir</button></div></div>`;
+    <div class="row-actions"><button class="btn" data-pick-cancel>Vazgeç</button><button class="btn lime" data-pick-go disabled>${icon("play")}Seçilenleri çevir</button></div>`, { cls: "pick-modal", backdrop: true, focus: "[data-pick-all]" });
   const boxes = () => [...wrap.querySelectorAll(".pick-list input")];
   const sync = () => {
     const n = boxes().filter((b) => b.checked).length;
@@ -683,17 +753,14 @@ async function openScriptPicker() {
   wrap.addEventListener("click", (ev) => {
     const all = ev.target.closest("[data-pick-all]");
     if (all) { boxes().forEach((b) => { b.checked = all.dataset.pickAll === "1"; }); sync(); return; }
-    if (ev.target === wrap || ev.target.closest("[data-pick-cancel]")) { wrap.remove(); return; }
+    if (ev.target.closest("[data-pick-cancel]")) { close(); return; }
     if (ev.target.closest("[data-pick-go]")) {
       const chosen = boxes().filter((b) => b.checked).map((b) => b.value);
-      wrap.remove();
+      close();
       if (chosen.length) startTranslate(0, chosen);
     }
   });
-  wrap.addEventListener("keydown", (ev) => { if (ev.key === "Escape") wrap.remove(); });
-  document.body.appendChild(wrap);
   sync();
-  wrap.querySelector("[data-pick-all]").focus();
 }
 
 /* Ekran çevirisi: izlenecek alan, oyun penceresinin görüntüsü üzerinde sürüklenerek (ya da ok tuşlarıyla) ayarlanır */
@@ -713,9 +780,7 @@ function moveArea([x, y, w, h], dx, dy, grip) {
   return [x, y, x1 - x, y1 - y];
 }
 function openAreaPicker(first) {
-  const wrap = document.createElement("div");
-  wrap.className = "modal-wrap";
-  wrap.innerHTML = `<div class="modal area-modal" role="dialog" aria-modal="true"><h3>İzlenecek alanlar</h3>
+  const { wrap, close } = openDialog(`<h3>İzlenecek alanlar</h3>
     <p class="area-note"></p>
     <div class="area-stage"><img alt="" draggable="false">
       <svg class="area-dim" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true"><mask id="areaHoles"><rect width="1" height="1" fill="#fff"/><g></g></mask><rect width="1" height="1" mask="url(#areaHoles)"/></svg></div>
@@ -724,7 +789,8 @@ function openAreaPicker(first) {
       <span class="grow"></span><button class="btn sm" data-area="remove">${icon("trash")}Seçili kutuyu sil</button></div>
     <div class="area-read"><span></span><b data-no-i18n></b></div>
     <p class="area-keys">Ok tuşları kutuyu taşır, Shift + ok tuşları boyutunu değiştirir. Yok sayılacak yer, alanın içindeki saat ya da puan gibi sürekli değişen yazılar içindir.</p>
-    <div class="row-actions"><button class="btn" data-area="search">Yeniden bul</button><span class="grow"></span><button class="btn" data-area="cancel">Vazgeç</button><button class="btn lime" data-area="go">${icon("pin")}İzlemeye başla</button></div></div>`;
+    <div class="row-actions"><button class="btn" data-area="search">Yeniden bul</button><span class="grow"></span><button class="btn" data-area="cancel">Vazgeç</button><button class="btn lime" data-area="go">${icon("pin")}İzlemeye başla</button></div>`,
+    { cls: "area-modal", onClose: (chosen) => { clearTimeout(timer); turn++; call("ocr_area_watch", chosen || null).then(loadOcrProfiles); } });
   const q = (s) => wrap.querySelector(s);
   const [stage, read] = [q(".area-stage"), q(".area-read b")];
   let boxes = [], active = null, drag = null, timer = null, turn = 0;      /* boxes: { kind: "read" | "skip", a: [x, y, w, h], el } */
@@ -801,9 +867,7 @@ function openAreaPicker(first) {
     draw();
     reread();
   };
-  const close = (chosen) => { clearTimeout(timer); turn++; wrap.remove(); call("ocr_area_watch", chosen).then(loadOcrProfiles); };
   wrap.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") { close(null); return; }
     if (!ev.target.classList.contains("area-box")) return;
     if (ev.key === "Delete") { removeActive(); return; }
     const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
@@ -817,7 +881,7 @@ function openAreaPicker(first) {
     const act = ev.target.closest("[data-area]");
     if (!act) return;
     const what = act.dataset.area;
-    if (what === "cancel") close(null);
+    if (what === "cancel") close();
     else if (what === "go") close({ areas: areasOf("read"), ignored: areasOf("skip") });
     else if (what === "remove") removeActive();
     else if (what === "add-read" || what === "add-skip") {
@@ -834,7 +898,6 @@ function openAreaPicker(first) {
       else if (r && !r.ok) toast({ title: "Pencere önizlemesi açılamadı", text: r.error, tone: "warn" });
     }
   });
-  document.body.appendChild(wrap);
   load(first);
   boxes[0].el.focus();
 }
@@ -1098,15 +1161,10 @@ async function leaveEdits() {
   if (!n) return true;
   if ($(".modal-wrap.leave")) return false;                 // soru zaten ekranda
   const answer = await new Promise((resolve) => {
-    const wrap = document.createElement("div");
-    wrap.className = "modal-wrap leave";
-    wrap.innerHTML = `<div class="modal"><h3>${fmt(n)} düzeltme kaydedilmedi</h3><p>Kaydetmeden geçersen bu satırlar eski hâline döner.</p>
-      <div class="row-actions"><button class="btn" data-leave="stay">Vazgeç</button><button class="btn" data-leave="drop">Kaydetme</button><button class="btn lime" data-leave="save">Kaydet</button></div></div>`;
-    const close = (value) => { wrap.remove(); resolve(value); };
+    const { wrap, close } = openDialog(`<h3>${fmt(n)} düzeltme kaydedilmedi</h3><p>Kaydetmeden geçersen bu satırlar eski hâline döner.</p>
+      <div class="row-actions"><button class="btn" data-leave="stay">Vazgeç</button><button class="btn" data-leave="drop">Kaydetme</button><button class="btn lime" data-leave="save">Kaydet</button></div>`,
+      { wrapCls: "leave", focus: "[data-leave='save']", onClose: (value) => resolve(value || "stay") });
     wrap.addEventListener("click", (ev) => { const b = ev.target.closest("[data-leave]"); if (b) close(b.dataset.leave); });
-    wrap.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); close("stay"); } });
-    document.body.appendChild(wrap);
-    $("[data-leave='save']", wrap).focus();
   });
   if (answer === "stay") return false;
   if (answer === "save") {
@@ -1237,8 +1295,8 @@ async function saveGlossary() {
 
 function renderGlossary() {
   const g = S.glossary;
-  const q = g.filter.toLocaleLowerCase("tr-TR");
-  const rows = g.rows.map((r, i) => [r, i]).filter(([r]) => !q || r.join(" ").toLocaleLowerCase("tr-TR").includes(q));
+  const q = fold(g.filter);
+  const rows = g.rows.map((r, i) => [r, i]).filter(([r]) => !q || fold(r.join(" ")).includes(q));
   $("#glossaryTable").innerHTML = `<div class="trow head"><div>Kaynak terim</div><div>Karşılığı</div><div></div></div>` +
     rows.map(([r, i]) => `<div class="trow"><div class="cell-src"><input data-g="${i}" data-c="0" value="${esc(r[0])}" spellcheck="false"></div>
       <div class="cell-tr"><input data-g="${i}" data-c="1" value="${esc(r[1])}" spellcheck="false"></div>
@@ -1787,6 +1845,7 @@ function renderDrawer() {
 function toggleDrawer(open, tab) {
   const next = open ?? !drawerOpen();
   if (tab) S.drawerTab = tab;
+  if (!next && $("#drawer").contains(document.activeElement)) $("#bellBtn").focus();       // panel gizlenince odak kaybolmasın
   $("#drawer").classList.toggle("open", next);
   if (next) { renderDrawer(); $("#toasts").replaceChildren(); }
 }
@@ -1824,7 +1883,7 @@ function appendLog(lines) {
   }
 }
 
-/* ── Kısa bildirim & onay ──────────────────────────────────────────── */
+/* ── Kısa bildirim ─────────────────────────────────────────────────── */
 function toast({ title, text = "", tone = "info", icon: ic }) {
   const el = document.createElement("div");
   el.className = `toast ${tone}`;
@@ -1840,22 +1899,19 @@ function toast({ title, text = "", tone = "info", icon: ic }) {
 /* ── Güncelleme penceresi ─────────────────────────────────────────── */
 function openUpdate(recheck) {
   if (!$("#updateModal")) {
-    const wrap = document.createElement("div");
-    wrap.className = "modal-wrap";
-    wrap.id = "updateModal";
-    wrap.innerHTML = `<div class="modal update-modal"><div class="upd-head"><span class="brand-mark">${icon("logo")}</span>
+    const { wrap, dismiss } = openDialog(`<div class="upd-head"><span class="brand-mark">${icon("logo")}</span>
       <div><h3>Güncellemeler</h3><div class="upd-current" id="updCurrent"></div></div></div>
       <div id="updBody"></div>
       <div class="row-actions"><label class="tx-auto"><span class="switch"><input type="checkbox" id="updAuto"><i></i></span>Açılışta kontrol et</label>
-        <span class="grow"></span><span id="updActions"></span></div></div>`;
+        <span class="grow"></span><span id="updActions"></span></div>`,
+      { cls: "update-modal", id: "updateModal", backdrop: true, canDismiss: () => !S.updateProgress });
     wrap.addEventListener("click", (ev) => {
-      if (ev.target === wrap || ev.target.closest("[data-upd='close']")) { if (!S.updateProgress) wrap.remove(); return; }
+      if (ev.target.closest("[data-upd='close']")) { dismiss(); return; }
       if (ev.target.closest("[data-upd='install']")) { S.updateProgress = { done: 0, total: (S.update || {}).asset_size || 0 }; renderUpdate(); call("apply_update"); }
       if (ev.target.closest("[data-upd='page']")) call("open_url", S.update.url);
       if (ev.target.closest("[data-upd='retry']")) checkUpdate();
     });
     $("#updAuto", wrap).addEventListener("change", (e) => updateSettings({ update_check: e.target.checked }));
-    document.body.appendChild(wrap);
     $("#updAuto").checked = S.settings.update_check !== false;
   }
   if (recheck || !S.update) checkUpdate(); else renderUpdate();
@@ -1898,8 +1954,10 @@ function renderUpdate() {
   if (!p && !u.available && news.length) {
     body += `<div class="upd-news"><div class="upd-news-title">Bu sürümde</div><ul>${news.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>`;
   }
+  const held = $("#updActions").contains(document.activeElement);       // düğmeler yenilenince odak pencerede kalsın
   $("#updBody").innerHTML = body;
   $("#updActions").innerHTML = actions;
+  if (held) ($("#updActions button") || $("#updateModal .modal")).focus();
 }
 
 /* ── Arayüz dili ───────────────────────────────────────────────────── */
@@ -1938,21 +1996,6 @@ $("#langMenu").addEventListener("click", (ev) => {
 });
 document.addEventListener("click", (ev) => { if (!ev.target.closest("#langPick")) $("#langMenu").classList.add("hidden"); });
 
-function openConfirm({ id, title, text }) {
-  const wrap = document.createElement("div");
-  wrap.className = "modal-wrap";
-  wrap.innerHTML = `<div class="modal"><h3>${esc(title)}</h3><p>${esc(text)}</p>
-    <div class="row-actions"><button class="btn" data-answer="0">Vazgeç</button><button class="btn lime" data-answer="1">Onayla</button></div></div>`;
-  wrap.addEventListener("click", (ev) => {
-    const btn = ev.target.closest("[data-answer]");
-    if (!btn) return;
-    call("answer_confirm", id, btn.dataset.answer === "1");
-    wrap.remove();
-  });
-  document.body.appendChild(wrap);
-  $("[data-answer='1']", wrap).focus();
-}
-
 /* ── Olaylar ───────────────────────────────────────────────────────── */
 document.addEventListener("click", async (ev) => {
   const el = ev.target.closest("[data-page],[data-action],[data-filter],[data-sample],[data-win],[data-prov],[data-gkind],[data-gdel],[data-notif-action],[data-tab]");
@@ -1983,12 +2026,15 @@ document.addEventListener("click", async (ev) => {
       if (activeProject() && keyOf(activeProject().path) === keyOf(path)) showPage("studio");
       else openProject(path);
       break;
-    case "remove":
-      ev.stopPropagation();
+    case "remove": {
+      const game = S.projects.find((p) => keyOf(p.path) === keyOf(path));
+      if (!game || !(await askYesNo({ title: "Kütüphaneden kaldır", yes: "Kaldır", danger: true,
+        text: `${game.title} kaldırılsın mı? Çeviri durumu ve geçmişi silinir; oyunun dosyalarına dokunulmaz.` }).answer)) break;
       await call("remove_project", path);
       S.projects = S.projects.filter((p) => keyOf(p.path) !== keyOf(path));
       renderHero(); renderLibraries();
       break;
+    }
     case "scan-now": call("scan_games", true); break;
     case "scan-toggle": S.scanOpen = !S.scanOpen; renderScan(); break;
     case "queue-toggle": S.queueOpen = !S.queueOpen || !!((S.queue || {}).items || []).length; renderQueue(); break;
@@ -2056,7 +2102,8 @@ document.addEventListener("click", async (ev) => {
       renderModels(); renderProviders(); break;
     case "llm-remove": {
       const m = ((S.models.llm || {}).models || []).find((x) => x.id === el.dataset.id);
-      if (m && confirm(I18N.t(`${m.label} silinsin mi? Tekrar kullanmak için yeniden indirmen gerekir.`))) {
+      if (m && await askYesNo({ title: "Modeli sil", yes: "Sil", danger: true,
+        text: `${m.label} silinsin mi? Tekrar kullanmak için yeniden indirmen gerekir.` }).answer) {
         const l = await call("remove_local_model", el.dataset.id);
         if (l) { S.models.llm = l; renderModels(); renderProviders(); }
       }

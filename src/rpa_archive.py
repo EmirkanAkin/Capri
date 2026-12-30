@@ -12,6 +12,8 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from fileio import parsing
+
 
 class RestrictedUnpickler(pickle.Unpickler):
     def find_class(self, module, name):
@@ -28,7 +30,8 @@ class ArchiveInfo:
 
 
 def read_rpa_index(path: Path) -> tuple[str, dict]:
-    with path.open("rb") as handle:
+    """(sürüm, {ad: [(konum, uzunluk, ön ek)]}). Bozuk ya da tanınmayan arşivde ValueError."""
+    with parsing(path), path.open("rb") as handle:
         header = handle.readline()
         if header.startswith(b"RPA-3.0 "):
             parts = header.decode("ascii").split()
@@ -39,22 +42,23 @@ def read_rpa_index(path: Path) -> tuple[str, dict]:
             raise ValueError(f"Desteklenmeyen RPA biçimi: {path.name}")
         handle.seek(offset)
         index = RestrictedUnpickler(io.BytesIO(zlib.decompress(handle.read()))).load()
-    decoded = {}
-    for name, chunks in index.items():
-        fixed = []
-        for start, length, *rest in chunks:
-            prefix = rest[0] if rest else b""
-            if isinstance(prefix, str):
-                prefix = prefix.encode("latin-1")
-            fixed.append((start ^ key, length ^ key, prefix or b""))
-        decoded[str(name)] = fixed
+        decoded = {}
+        for name, chunks in index.items():
+            fixed = []
+            for start, length, *rest in chunks:
+                prefix = rest[0] if rest else b""
+                if isinstance(prefix, str):
+                    prefix = prefix.encode("latin-1")
+                fixed.append((start ^ key, length ^ key, prefix or b""))
+            decoded[str(name)] = fixed
     return version, decoded
 
 
 def inspect_archive(path: Path) -> ArchiveInfo | None:
+    """Arşivin içeriği; okunamıyorsa None."""
     try:
         version, entries = read_rpa_index(path)
-    except (OSError, ValueError, zlib.error, pickle.UnpicklingError):
+    except (OSError, ValueError):
         return None
     names = [name.replace("\\", "/") for name in entries]
     return ArchiveInfo(

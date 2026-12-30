@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from fileio import parsing
+
 PCK_MAGIC = b"GDPC"
 PACK_DIR_ENCRYPTED = 1
 PACK_REL_FILEBASE = 2
@@ -106,7 +108,7 @@ def _find_embedded(f) -> int:
 
 def read_pck(path: Path) -> Pck:
     path = Path(path)
-    with open(path, "rb") as f:
+    with parsing(path), open(path, "rb") as f:
         start = 0
         if f.read(4) != PCK_MAGIC:
             start = _find_embedded(f)

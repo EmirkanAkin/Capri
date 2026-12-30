@@ -104,3 +104,15 @@ def test_exe_carries_name_and_version():
     text = str(info)
     assert "Capri.exe" in text and "'ProductVersion', '1.2.3'" in text and info.ffi.fileVersionMS == (1 << 16 | 2)
     assert "KALDIRMA" in build_exe.README and "Kimlik Bilgisi" in build_exe.README
+
+
+def test_css_braces_match():
+    """Fazladan bir "}" yüzünden tarayıcı sonraki kuralı sessizce atıyordu."""
+    for path in (ROOT / "web").glob("*.css"):
+        text = re.sub(r"/\*.*?\*/|\"[^\"\n]*\"|'[^'\n]*'", lambda m: "\n" * m.group().count("\n"), path.read_text(encoding="utf-8"), flags=re.S)
+        depth = 0
+        for number, line in enumerate(text.split("\n"), 1):
+            for char in line:
+                depth += {"{": 1, "}": -1}.get(char, 0)
+                assert depth >= 0, f"{path.name}:{number}: fazladan }}"
+        assert depth == 0, f"{path.name}: kapanmamış {{"

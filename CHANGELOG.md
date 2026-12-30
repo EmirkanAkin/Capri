@@ -10,6 +10,23 @@
 - **Pillow 13 ve yeni certifi.** Resim kitaplığının ve sertifika listesinin güvenlik açığı bilinen sürümleri değişti.
 - **Oyun resimlerinde yalnızca yaygın biçimler açılıyor** (PNG, JPEG, WebP, BMP, GIF); uzantısı değiştirilmiş nadir
   biçimler okunmuyor.
+- **Tek bir bozuk arşiv oyunu tanınmaz yapmıyor.** Yarım ya da bozuk bir `.rpa` dosyası yüzünden oyunun tamamı "tanınmadı"
+  oluyordu. Artık yalnızca o arşiv atlanıyor, günlüğe yazılıyor ve "Çevrilemeyenler" listesinde görünüyor. Aynı hata
+  KiriKiri (xp3), Electron (asar) ve Godot (pck) okuyucularında da giderildi.
+
+### Günlük kullanım
+- **Yanıtlanmayan onay penceresi ekranda kalmıyor.** Süre dolunca pencere kapanıyor ve bildirim merkezi neyin sayıldığını
+  yazıyor. Eskiden pencere açık kalıyor, "Onayla" işe yaramıyordu. "Durdur" bekleyen soruyu da hemen bitiriyor.
+- **Arama I, İ, ı ve i harflerini ayırmıyor.** "indigo" yazınca "Indigo…" adlı oyun bulunuyor; kütüphane, sözlük ve
+  editör aramasında geçerli.
+- **Oyunu kütüphaneden kaldırmadan önce soruluyor;** çeviri durumu ve geçmişi yanlış bir tıklamayla silinmiyor.
+- **Pencereler aynı biçimde davranıyor.** Esc hepsinde vazgeçiyor, Tab pencerenin içinde dönüyor, kapanınca odak eski yerine
+  geliyor, ekran okuyucu pencerenin adını okuyor. Model silme sorusu da artık Capri'nin kendi penceresi.
+- **Klavye odağı her yerde görünüyor.** Açma / kapama düğmelerinde, oyun kartının düğmelerinde ve sözlük tablosunda
+  görünmüyordu, açık temada çok soluktu. Kapalı bildirim paneline Tab ile girilmiyor.
+- **Dar pencerede kutular alt alta diziliyor.** 1180 pikselin altında iki sütun sıkışık kalıyordu.
+- **Açık tema:** sağ kenardaki koyu gölge kalktı, kenar menüsünde seçili sayfa belli oluyor.
+- Kapağı olmayan oyunun baş harfi kutunun ortasında.
 
 ## [1.2.0] - 2026-12-29
 ### Bulut motorları

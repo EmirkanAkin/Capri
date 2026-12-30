@@ -24,7 +24,7 @@ from engine_common import interjection_only, localize_interjection
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 from fileio import atomic_write_text
 from menu_terms import menu_terms
 from renpy_prepare import opened_scripts
@@ -157,6 +157,7 @@ class GameInfo:
     packed_rpyc: int
     existing_tl_files: int
     language: str = "Turkish"      # Ren'Py dil klasörü: game/tl/<language>
+    unreadable: Sequence[str] = ()     # açılamayan .rpa dosyaları (oyun klasörüne göre)
 
     @property
     def tl_dir(self) -> Path:
@@ -205,10 +206,13 @@ def find_executable(root: Path) -> Path:
 def analyze_game(selected: str | Path, log: LogFn = print, language: str = "Turkish") -> GameInfo:
     root, game_dir = normalize_game_root(selected)
     executable = find_executable(root)
-    archives = []
+    archives, unreadable = [], []
     for path in sorted(game_dir.glob("*.rpa")):
         info = inspect_archive(path)
-        if info:
+        if not info:
+            unreadable.append(path.relative_to(root).as_posix())
+            log(f"Arşiv okunamadı (atlandı): {path.name}")
+        else:
             archives.append(info)
             if info.rpy_count or info.rpyc_count:
                 log(
@@ -237,6 +241,7 @@ def analyze_game(selected: str | Path, log: LogFn = print, language: str = "Turk
         packed_rpyc=sum(a.rpyc_count for a in archives),
         existing_tl_files=len(list(tl_dir.rglob("*.rpy"))) if tl_dir.exists() else 0,
         language=language,
+        unreadable=unreadable,
     )
     log(f"Oyun: {root}")
     log(f"Çalıştırıcı: {executable.name}")

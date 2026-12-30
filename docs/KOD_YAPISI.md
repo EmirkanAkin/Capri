@@ -10,7 +10,8 @@ requirements*.txt    core: uygulamanın kütüphaneleri, dev: test ve derleme ar
                      derleme bundan), requirements.txt: yerel modellerle birlikte geliştirme
 src/                 uygulama kodu (aşağıda)
 web/                 arayüz: index.html, app.js, app.css, i18n.js, OCR pencereleri (ocr_*.html ve .js), mascot/ görselleri.
-                     Sayfalar yalnızca bu klasördeki betikleri çalıştırır (Content-Security-Policy): satır içi betik yazılmaz
+                     Sayfalar yalnızca bu klasördeki betikleri çalıştırır (Content-Security-Policy): satır içi betik yazılmaz.
+                     Pencere app.js'teki openDialog (evet / hayır sorusu: askYesNo) ile açılır: ad, odak, Tab ve Esc oradan gelir
 data/                sözlükler (glossary*.json, terms.json) ve hazır arayüz dilleri (ui_lang/)
 assets/              simge ve bildirim sesleri
 tests/               pytest testleri; tests/data küçük örnek oyun dosyaları
@@ -60,7 +61,7 @@ Kullanıcı verisi (`portable_cache/`), indirilen modeller (`model*/`, `models_l
 | `library.py` | Proje kütüphanesi ve oyun kapakları |
 | `game_scanner.py` | Bilgisayardaki oyunları bulma (Steam, Epic, özel klasörler); oyun açık mı (running_under) |
 | `backup_system.py` | Yazmadan önce yedek alma ve geri yükleme; yarım kalan yedeği, yarıda kesilen yazmayı ve oyun güncellemesini tanıma |
-| `fileio.py` | Güvenli (atomik) dosya yazma ve diske işlenmiş kopyalama; dışarıdan gelen yolun klasörün içinde kaldığını denetleme (`safe_rel`, `inside`) |
+| `fileio.py` | Güvenli (atomik) dosya yazma ve diske işlenmiş kopyalama; dışarıdan gelen yolun klasörün içinde kaldığını denetleme (`safe_rel`, `inside`); bozuk arşivin her hatasını ValueError'a indirme (`parsing`) |
 | `download.py` | Dosya indirmenin tek yolu: https, zorunlu SHA-256, boyut sınırı, yarım dosyayı silme |
 | `processes.py` | Yardımcı programları (oyunun motoru, repak, PowerShell, nvidia-smi) penceresiz ve süre sınırıyla çalıştırma; Windows araçları yalnızca sistem klasöründen |
 | `file_journal.py` | Birden çok oyun dosyasını birlikte değiştiren işlerin kaydı: iş yarıda kalırsa oyun açılınca önceki hâline döner. Böyle yeni bir iş `guarded(...)` içinde yapılmalı |
@@ -73,7 +74,7 @@ Kullanıcı verisi (`portable_cache/`), indirilen modeller (`model*/`, `models_l
 | `single_instance.py` | Aynı kurulumun ikinci penceresini engelleme |
 | `taskbar.py` | Görev çubuğu simgesinde ilerleme |
 | `patch_safety.py` | Başkasından gelen `.capripatch` dosyalarının denetimi |
-| `i18n.py`, `i18n_en.py`, `languages.py` | Arayüz dili ve desteklenen hedef diller; dile göre büyük / küçük harf (Türkçede i ↔ İ); metnin dilini tanıma (`identify`, `spoken`); oyunun dil seçim listesindeki adlar (language_names: modele gitmez, kaynak dilin adı hedef dilin adı olur) |
+| `i18n.py`, `i18n_en.py`, `languages.py` | Arayüz dili ve desteklenen hedef diller; dile göre büyük / küçük harf (Türkçede i ↔ İ), aramada I / İ / ı / i ayrımını kaldırma (`search_key`; arayüzde `fold`); metnin dilini tanıma (`identify`, `spoken`); oyunun dil seçim listesindeki adlar (language_names: modele gitmez, kaynak dilin adı hedef dilin adı olur) |
 
 **Çeviri**
 
@@ -142,6 +143,7 @@ Yeni kod da bunlara uyar; `tests/test_security.py` denetler.
   (GitHub, PyTorch dizini) https ile okunan güncelleme paketi ve PyTorch'tur.
 - Arşivden, yedek ya da kurulum kaydından, paylaşılan yamadan gelen yol `fileio.safe_rel` / `inside` geçmeden kullanılmaz:
   oyun klasörü başkasından gelmiş olabilir.
+- Oyun arşivinin dizini `fileio.parsing` içinde çözümlenir: bozuk dosya yalnızca ValueError verir, oyunun kalanı okunur.
 - Başka bir program `processes.run` ile açılır; Windows aracının yolu `processes.system_tool` ile bulunur.
 - Oyun klasöründeki resim `Image.open(..., formats=image_text.FORMATS)` ile açılır: nadir biçim okuyucuları çalışmaz.
 - API anahtarı şifresiz (http) bağlantıyla yalnızca bu bilgisayara ya da yerel ağa gönderilir.
@@ -156,5 +158,6 @@ denetimi, kuyruk), `test_resume.py` (denemeden sonra devam etme ve orijinale dö
 `test_roadmap.py` ve `test_roadmap2.py` (yol haritasından gelen özellikler). Arayüz testleri
 (`test_ui_headless.py`) pencereyi gizli açar; ekranı, fareyi ya da klavyeyi kullanmaz. Yarıda kesilen işler
 `power_cut.py` ile sınanır: elektriği istenen yazma adımında keser, diske işlenmemiş yazıları siler
-(`test_interrupted_work.py`). `test_code_check.py` kodu ve sabit sürümleri denetler; `test_english_target.py` İngilizceye
+(`test_interrupted_work.py`). `test_code_check.py` kodu, CSS parantezlerini ve sabit sürümleri denetler; `test_broken_archives.py`
+arşiv okuyucularını kesilmiş ve değiştirilmiş dosyalarla, `test_ui_dialogs.py` pencereleri ve klavye odağını sınar; `test_english_target.py` İngilizceye
 çeviriyi her motorda dener.

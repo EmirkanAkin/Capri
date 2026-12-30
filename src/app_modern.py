@@ -279,17 +279,28 @@ class CapriBridge(GameAnalysis, TranslationJob, EngineSteps, TranslationQueue, Q
         self._ui.emit("notice", {"text": text})
 
     def _ask(self, title: str, text: str, timeout: float = 300.0, default: bool = False) -> bool:
-        """Arayüzde onay penceresi açar ve kullanıcının yanıtını bekler. Toplu çeviri sürerken (gözetimsiz çalışma)
-        en çok QUEUE_ASK_TIMEOUT saniye beklenir; yanıt gelmezse default sayılır ve soru oyunun notuna yazılır."""
+        """Arayüzde onay penceresi açar ve kullanıcının yanıtını bekler. Süre dolarsa default sayılır, pencere kapanır ve
+        bildirim merkezine yazılır. Toplu çeviri sürerken (gözetimsiz çalışma) en çok QUEUE_ASK_TIMEOUT saniye beklenir ve
+        soru oyunun notuna yazılır. "Durdur" beklemeyi hemen bitirir (TranslationCancelled)."""
         if self._queue_running:
             timeout = min(timeout, QUEUE_ASK_TIMEOUT)
             self._queue_last_ask = title
         cid = uuid.uuid4().hex
         event, answer = threading.Event(), [default]
-        self._confirms[cid] = (event, answer)
-        self._ui.emit("confirm", {"id": cid, "title": title, "text": text})
-        event.wait(timeout)
-        self._confirms.pop(cid, None)
+        self._confirms[cid] = (event, answer)            # iptal denetiminden önce: araya giren cancel() bunu da uyandırır
+        try:
+            if self._cancel.is_set():
+                raise TranslationCancelled("")           # iş daha başlamadı: "çeviriler kaydedildi" denmez
+            self._ui.emit("confirm", {"id": cid, "title": title, "text": text})
+            answered = event.wait(timeout)
+        finally:
+            self._confirms.pop(cid, None)
+            self._ui.emit("confirm_close", {"id": cid})
+        if self._cancel.is_set():
+            raise TranslationCancelled("")
+        if not answered and not self._queue_running:
+            self._notify("Soru yanıtsız kaldı", f"{title}: süre dolduğu için Onayla sayıldı." if default else
+                         f"{title}: süre dolduğu için Vazgeç sayıldı.", "warn", "alert")
         return answer[0]
 
     def _project_payload(self, item: Dict[str, Any]) -> Dict[str, Any]:
@@ -355,9 +366,9 @@ class CapriBridge(GameAnalysis, TranslationJob, EngineSteps, TranslationQueue, Q
                 fn()
             except Waiting as wait:
                 self._half_waiting(wait)
-            except TranslationCancelled:
+            except TranslationCancelled as stop:
                 outcome = self._taskbar.paused
-                self._task_cancelled(label)
+                self._task_cancelled(label, *stop.args)
             except DownloadCancelled:
                 outcome = self._taskbar.paused
                 self._task_cancelled(label, "Yarım kalan dosya silindi; istediğinde yeniden indirebilirsin.")
@@ -706,6 +717,8 @@ class CapriBridge(GameAnalysis, TranslationJob, EngineSteps, TranslationQueue, Q
         if not self._busy:
             return False
         self._cancel.set()
+        for event, _answer in list(self._confirms.values()):      # yanıt bekleyen soru varsa beklemesin
+            event.set()
         self._status("Durduruluyor… (geçerli parti bitince)", "warn")
         return True
 

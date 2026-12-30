@@ -7,6 +7,7 @@ doğal adlar ve yapay zeka sistem talimatı (prompt) oluşturucu.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -55,6 +56,15 @@ def lower(text: str, lang: str = "en") -> str:
     if lang.split("-")[0] in _DOTTED_I:
         text = text.replace("I", "ı").replace("İ", "i")
     return text.lower()
+
+
+_ONE_I = str.maketrans("Iİı", "iii")
+
+
+def search_key(text: str) -> str:
+    """Aramada karşılaştırılan hâl: büyük / küçük harf ve I / İ / ı / i ayrımı yok. Aranan metnin dili bilinmez;
+    "indigo" da "ışık" da büyük harfle yazılmış hâlini bulur."""
+    return unicodedata.normalize("NFC", text).translate(_ONE_I).casefold()
 
 
 # ── Metnin dilini tanıma ───────────────────────────────────────────────────────────────────

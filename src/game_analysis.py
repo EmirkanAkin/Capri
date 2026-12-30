@@ -318,6 +318,8 @@ class GameAnalysis:
         native = SUPPORTED_LANGUAGES[target].name_native if target in SUPPORTED_LANGUAGES else target
         info = analyze_game(game["root"], self._log, language=renpy_language_name(target))
         game["info"] = info
+        for name in info.unreadable:
+            untranslated.note(untranslated.FORMAT, name)
         fonts = scan_game_fonts(info)
         bad_fonts = [f for f in fonts if f.get("missing_chars")]
         game["texts"] = None

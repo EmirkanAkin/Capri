@@ -23,6 +23,7 @@ from batch_request import BatchContext
 from engine_catalog import CLOUD_MODELS, MODEL_LABELS
 from engine_common import TranslationCache, TranslationCancelled
 from game_terms import term_rules
+from languages import search_key
 from line_checks import KINDS, LineReview
 from project_store import (approved_lines, approved_path_for, lines_path_for, mtime_ns, project_glossary_path, read_json,
                            review_path_for, thousands, undo_path_for, write_json)
@@ -98,13 +99,13 @@ class TranslationEditor:
         path = self._cache_path(model)
         cache = self._editor_data(path)
         review = self._line_review(path)
-        q = (query or "").casefold()
+        q = search_key(query or "")
         folded = self._editor_folded(cache) if q else {}
         matches, counts = [], Counter()
         for src in review.ordered([*cache, *(r for r in review.listed if r not in cache)]):
             tr = cache.get(src, "")
             if q:
-                low_src, low_tr = folded.get(src) or (src.casefold(), "")
+                low_src, low_tr = folded.get(src) or (search_key(src), "")
                 if q not in low_src and q not in low_tr:
                     continue
             if only_review:         # denetimler yalnızca gerektiğinde yapılır
@@ -193,7 +194,7 @@ class TranslationEditor:
         held = self._editor_fold
         if held is not None and held[0] is cache:
             return held[1]
-        folded = {src: (src.casefold(), str(tr).casefold()) for src, tr in cache.items()}
+        folded = {src: (search_key(src), search_key(str(tr))) for src, tr in cache.items()}
         self._editor_fold = (cache, folded)
         return folded
 

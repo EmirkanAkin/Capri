@@ -11,8 +11,9 @@ import os
 import shutil
 import stat
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
-from typing import BinaryIO, Callable, Iterable, Optional, Union
+from typing import BinaryIO, Callable, Iterable, Iterator, Optional, Union
 
 Writer = Callable[[BinaryIO], None]
 
@@ -37,6 +38,19 @@ def inside(root: Union[str, Path], name: object) -> Optional[Path]:
     base = Path(root).resolve()
     path = (base / rel).resolve()
     return path if base in path.parents else None
+
+
+@contextmanager
+def parsing(path: Union[str, Path]) -> Iterator[None]:
+    """Oyunun arşivi çözümlenirken: yarım ya da beklenmedik yapıdaki dosyanın verdiği her hata (struct, zlib, pickle, tür,
+    dizin…) ValueError olur. Çağıran tek türü yakalar; bir bozuk dosya yüzünden oyunun tamamı tanınmaz olmaz. Diskten
+    okuma hatası (OSError) olduğu gibi geçer."""
+    try:
+        yield
+    except (OSError, ValueError):
+        raise
+    except Exception as error:
+        raise ValueError(f"{Path(path).name} bozuk: {type(error).__name__}: {error}") from error
 
 
 def temp_path(path: Path) -> Path:
@@ -116,4 +130,4 @@ def copy_durable(source: Union[str, Path], target: Union[str, Path]) -> Path:
     return Path(target)
 
 
-__all__ = ["atomic_write", "atomic_write_text", "copy_durable", "inside", "replace_file", "safe_rel", "sync_files", "temp_path"]
+__all__ = ["atomic_write", "atomic_write_text", "copy_durable", "inside", "parsing", "replace_file", "safe_rel", "sync_files", "temp_path"]

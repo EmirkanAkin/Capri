@@ -123,7 +123,7 @@ def detect_godot(selected: Union[str, Path]) -> Optional[GodotGameInfo]:
         return None
     try:
         pck = gf.read_pck(pck_path)
-    except (OSError, gf.GodotFormatError):
+    except (OSError, ValueError):
         return None
     major = 3 if pck.version <= 1 else 4
     label = f"Godot {pck.engine[0]}.{pck.engine[1]}.{pck.engine[2]} · " + (

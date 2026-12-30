@@ -184,3 +184,11 @@ def test_turkish_lines_kept_as_they_are_do_not_look_untranslated(tmp_path, monke
     path.write_text(json.dumps({"Kapı kilitli, sonra gel.": "Kapı kilitli, sonra gel.", "Come back later": "Come back later"}), encoding="utf-8")
     flags = {i["src"]: i["flag"] for i in bridge.editor_load("gemini")["items"]}
     assert flags == {"Kapı kilitli, sonra gel.": False, "Come back later": True}
+
+
+def test_editor_search_ignores_the_dot_on_i(tmp_path, monkeypatch):
+    bridge = make_bridge(tmp_path, monkeypatch, model="gemini")
+    bridge._select_game(str(make_rpgmaker_game(tmp_path / "g")))
+    project_store.write_json(bridge._cache_path(), {"Indigo Isle": "İstanbul", "Light": "IŞIK", "Sea": "Deniz"})
+    for query, expected in (("indigo", "Indigo Isle"), ("istanbul", "Indigo Isle"), ("ışık", "Light"), ("DENİZ", "Sea")):
+        assert [row["src"] for row in bridge.editor_load("gemini", query=query)["items"]] == [expected], query
