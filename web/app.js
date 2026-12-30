@@ -9,6 +9,10 @@ const fmt = (n) => Number(n || 0).toLocaleString(window.I18N ? I18N.locale : "tr
 /* İçerik değişmediyse DOM'a dokunulmaz: düğmeler titremez, tıklamalar kaybolmaz, görseller yeniden çözülmez. */
 function setHtml(el, html) { if (el.__html !== html) { el.innerHTML = html; el.__html = html; } }
 function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
+/* Seçenek düğmeleri: seçili olan hem görünür hem ekran okuyucuya söylenir. */
+function markOn(buttons, isOn) { buttons.forEach((b) => { b.classList.toggle("on", isOn(b)); b.setAttribute("aria-pressed", String(isOn(b))); }); }
+/* Ekran okuyucuya söylenen kısa durum (görünmez). */
+const announce = (text) => setText($("#announce"), text);
 function setBg(el, uri) { if (el.__uri !== uri) { el.style.backgroundImage = uri ? `url("${uri}")` : ""; el.__uri = uri; } }
 /* Aynı karede art arda gelen olaylar tek çizime iner. */
 const queued = new Set();
@@ -88,9 +92,9 @@ const HANDLERS = {
     if ($("#page-glossary").classList.contains("active")) renderProposals(((await call("project_glossary_load")) || {}).proposals || {});
   },
   notify: (n) => addNotif(n),
-  progress: (d) => { S.progress = d; S.progressAt = Date.now(); renderProgress(); later(renderEngineCard); },
+  progress: (d) => { S.progress = d; S.progressAt = Date.now(); renderProgress(); sayProgress(d.pct); later(renderEngineCard); },
   notice: (d) => { S.notice = { text: d.text, at: Date.now() }; renderProgress(); },
-  stage: (d) => { S.stageAt = Date.now(); S.stage = d; S.progress = null; (S.stagesSeen = S.stagesSeen || new Set()).add(d.key); later(renderHero); },
+  stage: (d) => { S.stageAt = Date.now(); S.stage = d; S.progress = null; S.saidStep = 0; announce(d.label); (S.stagesSeen = S.stagesSeen || new Set()).add(d.key); later(renderHero); },
   task_error: (d) => {
     if (d.label === "Analiz") { S.analysisError = d; later(renderAnalysis); return; }
     S.taskError = d; later(renderHero);
@@ -177,8 +181,8 @@ function applyAppearance() {
   document.documentElement.dataset.theme = light ? "light" : "dark";
   const z = Number(st.ui_scale) || 1;
   document.documentElement.style.zoom = z === 1 ? "" : String(z);
-  $$("[data-theme-set]").forEach((b) => b.classList.toggle("on", b.dataset.themeSet === pref));
-  $$("[data-scale-set]").forEach((b) => b.classList.toggle("on", Number(b.dataset.scaleSet) === z));
+  markOn($$("[data-theme-set]"), (b) => b.dataset.themeSet === pref);
+  markOn($$("[data-scale-set]"), (b) => Number(b.dataset.scaleSet) === z);
 }
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => { if ((S.settings || {}).ui_theme === "system") applyAppearance(); });
 /* Yakınlaştırmada getBoundingClientRect büyütülmüş, style.left/top ise yakınlaştırılmadan önceki birimdedir:
@@ -264,7 +268,11 @@ function closeConfirm(id) {
 function showPage(id) {
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${id}`));
   maybePageTour(id);
-  $$(".nav").forEach((n) => n.classList.toggle("active", n.dataset.page === id || n.dataset.also === id));
+  $$(".nav").forEach((n) => {
+    const here = n.dataset.page === id || n.dataset.also === id;
+    n.classList.toggle("active", here);
+    if (here) n.setAttribute("aria-current", "page"); else n.removeAttribute("aria-current");
+  });
   $("#scroll").scrollTop = 0;
   renderProgress();
   if (id === "backups") loadBackups();
@@ -350,21 +358,35 @@ function showHeroError(err) {
     ${err.detail ? `<details><summary>Teknik ayrıntılar</summary><code class="selectable">${esc(err.detail)}</code></details>` : ""}`);
 }
 
+/* Stüdyo düğmeleri: ana düğme ve en çok iki yardımcı görünür, kalanı "Diğer" menüsündedir (sıra: en gereken önce). */
+function heroButtons(main, extras) {
+  const items = extras.filter(Boolean);
+  const button = (a, cls) => `<button${cls ? ` class="${cls}"` : ""} ${a.attrs}>${icon(a.icon)}${esc(a.label)}</button>`;
+  const rest = items.slice(2);
+  return main + items.slice(0, 2).map((a) => button(a, "ghost")).join("") + (rest.length ? `<div class="menu-pick">
+    <button class="ghost" data-menu="heroMore" aria-expanded="false" title="Diğer işlemler">Diğer${icon("chev-r")}</button>
+    <div class="pop-menu hidden" id="heroMore">${rest.map((a) => button(a)).join("")}</div></div>` : "");
+}
+
 /* Etkin proje için tek doğruluk kaynağı: etiket, açıklama ve düğmeler aynı durumdan türetilir. */
 function heroActive(p) {
   const r = p.last_result || {};
-  const editor = `<button class="ghost" data-page="editor">${icon("edit")}Editör</button>`;
-  const restore = `<button class="ghost" data-action="restore">${icon("undo")}Orijinale dön</button>`;
-  const folder = `<button class="ghost" data-action="open-game">${icon("folder")}Oyun klasörü</button>`;
-  const play = `<button class="ghost" data-action="play-game">${icon("play")}Oyna</button>`;
-  const reanalyze = `<button class="ghost" data-action="analyze">${icon("scan")}Yeniden analiz</button>`;
+  const editor = { attrs: 'data-page="editor"', icon: "edit", label: "Editör" };
+  const restore = { attrs: 'data-action="restore"', icon: "undo", label: "Orijinale dön" };
+  const folder = { attrs: 'data-action="open-game"', icon: "folder", label: "Oyun klasörü" };
+  const play = { attrs: 'data-action="play-game"', icon: "play", label: "Oyna" };
+  const reanalyze = { attrs: 'data-action="analyze"', icon: "scan", label: "Yeniden analiz" };
+  const again = { attrs: 'data-action="translate"', icon: "undo", label: "Baştan çevir" };
+  const showLog = { attrs: 'data-action="show-log"', icon: "terminal", label: "Teknik günlük" };
   // Büyük oyunlarda önce küçük bir parça: oyunda bakılır, beğenilirse "Kaldığı yerden devam et"
-  const trial = `<button class="ghost" data-action="translate-trial" title="Önce ilk satırları çevirip oyunda bak; beğenirsen kalanını çevir">${icon("play")}İlk ${fmt(TRIAL_LINES)} satırı dene</button>`;
-  const pick = p.engine !== "unreal" && p.engine ? `<button class="ghost" data-action="translate-pick" title="Yalnızca seçtiğin dosyaları (ör. ilk bölüm, haritalar ya da sahneler) çevir; kalanı sonra kaldığı yerden">${icon("folder")}Dosya seç</button>` : "";
+  const trial = { attrs: 'data-action="translate-trial" title="Önce ilk satırları çevirip oyunda bak; beğenirsen kalanını çevir"',
+    icon: "play", label: `İlk ${fmt(TRIAL_LINES)} satırı dene` };
+  const pick = p.engine !== "unreal" && p.engine && { attrs: 'data-action="translate-pick" title="Yalnızca seçtiğin dosyaları (ör. ilk bölüm, haritalar ya da sahneler) çevir; kalanı sonra kaldığı yerden"',
+    icon: "folder", label: "Dosya seç" };
+  // Eksik BepInEx çeviriden önce gerekir: öne çıkar. Kuruluysa kaldırma seçeneği menüde kalır.
   const bx = S.analysis && S.analysis.bepinex;
-  const bepinex = !bx || !bx.needed ? ""
-    : !bx.installed ? `<button class="ghost" data-action="bepinex-install">${icon("download")}BepInEx kur</button>`
-    : bx.managed ? `<button class="ghost" data-action="bepinex-uninstall">${icon("trash")}BepInEx'i kaldır</button>` : "";
+  const bxInstall = bx && bx.needed && !bx.installed && { attrs: 'data-action="bepinex-install"', icon: "download", label: "BepInEx kur" };
+  const bxRemove = bx && bx.needed && bx.installed && bx.managed && { attrs: 'data-action="bepinex-uninstall"', icon: "trash", label: "BepInEx'i kaldır" };
   const stop = S.cancelling ? `<button class="stop-btn" disabled><span class="spinner"></span>Durduruluyor…</button>`
     : `<button class="stop-btn" data-action="cancel">${icon("stop")}Durdur</button>`;
 
@@ -380,15 +402,14 @@ function heroActive(p) {
   if (S.analyzing) {
     return { tag: "Analiz ediliyor", tone: "run",
       desc: "Metinler taranıyor; bu sırada başka bir projeye geçebilirsin.",
-      actions: `<button class="cta is-running" disabled><span class="spinner dark"></span>Analiz ediliyor</button>${editor}` };
+      actions: heroButtons(`<button class="cta is-running" disabled><span class="spinner dark"></span>Analiz ediliyor</button>`, [editor]) };
   }
   const err = S.taskError || (p.status === "error" ? p.last_error : null);
   if (err) {
-    const go = err.action && err.action.page ? `<button class="ghost" data-page="${esc(err.action.page)}">${esc(err.action.label)}</button>`
-      : err.action && err.action.update ? `<button class="ghost" data-action="update-open">${icon("download")}${esc(err.action.label)}</button>` : "";
+    const go = err.action && err.action.page ? { attrs: `data-page="${esc(err.action.page)}"`, icon: "right", label: err.action.label }
+      : err.action && err.action.update ? { attrs: 'data-action="update-open"', icon: "download", label: err.action.label } : null;
     return { tag: p.status === "error" ? "Çeviri başarısız" : "İşlem yapılamadı", tone: "err", desc: "Çeviri durdu; şu an çalışan bir işlem yok.", error: err,
-      actions: `<button class="cta" data-action="translate">${icon("undo")}Tekrar dene</button>${go}
-        <button class="ghost" data-action="show-log">${icon("terminal")}Teknik günlük</button>${reanalyze}` };
+      actions: heroButtons(`<button class="cta" data-action="translate">${icon("undo")}Tekrar dene</button>`, [go, showLog, reanalyze]) };
   }
   if (p.status === "translated") {
     const parts = [r.written !== undefined ? `${fmt(r.written)} satır oyuna yazıldı` : "Çeviri oyuna yazıldı"];
@@ -396,37 +417,38 @@ function heroActive(p) {
     if (p.last_action_at) parts.push(relTime(p.last_action_at));
     if (r.failed) parts.push(`${fmt(r.failed)} satır incelenmeli`);
     return { tag: "Çeviri tamamlandı", tone: "ok", desc: `${parts.join(" · ")}.`,
-      actions: `<button class="cta is-done" disabled>${icon("check")}Çeviri tamamlandı</button>
-        ${play}<button class="ghost" data-action="translate">${icon("undo")}Baştan çevir</button>${editor}${folder}${bepinex}${restore}` };
+      actions: heroButtons(`<button class="cta is-done" disabled>${icon("check")}Çeviri tamamlandı</button>`,
+        [bxInstall, play, editor, again, folder, bxRemove, restore]) };
   }
   const job = p.half_price || {};
   if (job.cache) {
     const sent = `${job.engine} hesabına ${fmt(job.lines)} satır yarı fiyatına gönderildi (${relTime(job.at)}).`;
     return { tag: job.ready ? "Yarı fiyatlı çeviri hazır" : "Yanıt bekleniyor", tone: job.ready ? "ok" : "run",
       desc: job.ready ? `${sent} Yanıt geldi; sonucu alınca oyuna yazılır.` : `${sent} Yanıt çoğunlukla bir saat içinde, en geç 24 saatte gelir; Capri'yi kapatabilirsin.`,
-      actions: `<button class="cta" data-action="translate">${icon(job.ready ? "download" : "scan")}${job.ready ? "Sonucu al" : "Geldi mi, bak"}</button>
-        <button class="ghost" data-action="half-cancel">${icon("x")}İsteği iptal et</button>${editor}` };
+      actions: heroButtons(`<button class="cta" data-action="translate">${icon(job.ready ? "download" : "scan")}${job.ready ? "Sonucu al" : "Geldi mi, bak"}</button>`,
+        [{ attrs: 'data-action="half-cancel"', icon: "x", label: "İsteği iptal et" }, editor]) };
   }
   if (p.status === "paused" && (p.unwritten || []).length) {
     const names = p.unwritten;
     const more = names.length > 3 ? ` ve ${fmt(names.length - 3)} dosya daha` : "";
     return { tag: `${fmt(names.length)} dosya yazılamadı`, tone: "warn",
       desc: `${names.slice(0, 3).join(", ")}${more}. Oyun açıksa kapat ve yeniden dene; çeviriler hazır, yeniden ödenmez.`,
-      actions: `<button class="cta" data-action="translate">${icon("undo")}Yeniden dene</button>${editor}${folder}
-        <button class="ghost" data-action="show-log">${icon("terminal")}Teknik günlük</button>${restore}` };
+      actions: heroButtons(`<button class="cta" data-action="translate">${icon("undo")}Yeniden dene</button>`, [editor, folder, showLog, restore]) };
   }
   if (p.status === "paused") {
     const pct = p.paused_total ? Math.round((p.paused_done / p.paused_total) * 100) : 0;
     return { tag: "Durduruldu", tone: "warn",
       desc: pct ? `%${pct} tamamlanmıştı. Devam edince kaldığı yerden sürer, tekrar ödemezsin.` : "Devam edince kaldığı yerden sürer, tekrar ödemezsin.",
-      actions: `<button class="cta" data-action="translate">${icon("play")}Kaldığı yerden devam et</button>${pick}${bepinex}${reanalyze}${editor}${restore}` };
+      actions: heroButtons(`<button class="cta" data-action="translate">${icon("play")}Kaldığı yerden devam et</button>`,
+        [bxInstall, editor, pick, reanalyze, bxRemove, restore]) };
   }
   const est = S.analysis && S.analysis.estimate;
   const desc = est && est.pending && est.text ? `Çeviriye hazır: ${fmt(est.pending)} satır, ${est.text}. İstediğin an durdurabilirsin.`
     : est && est.lines && !est.pending ? "Tüm satırlar önbellekte hazır; çeviri birkaç saniyede biter, API harcanmaz."
     : "Tek tıkla çevir; istediğin an durdur, düzelt ya da orijinal dosyalarına dön.";
   return { tag: p.status === "restored" ? "Orijinal dosyalar" : "Çeviriye hazır", tone: "", desc,
-    actions: `<button class="cta" data-action="translate">${icon("play")}Çeviriyi başlat</button>${est && est.pending > TRIAL_LINES * 2 ? trial : ""}${pick}${bepinex}${reanalyze}${editor}${play}${restore}` };
+    actions: heroButtons(`<button class="cta" data-action="translate">${icon("play")}Çeviriyi başlat</button>`,
+      [bxInstall, est && est.pending > TRIAL_LINES * 2 && trial, editor, pick, reanalyze, play, bxRemove, restore]) };
 }
 
 const STEPS = [["backup", "Yedek"], ["prepare", "Hazırlık"], ["translate", "Çeviri"], ["write", "Yazma"]];
@@ -464,12 +486,19 @@ function shownPercent() {
   return S.shownPct;
 }
 
+/* Her satırda konuşmak yerine çeyreklerde bir */
+function sayProgress(pct) {
+  const step = Math.floor(pct / 25) * 25;
+  if (step > (S.saidStep || 0) && step < 100) { S.saidStep = step; announce(`%${step}`); }
+}
+
 function renderProgress() {
   const pr = S.progress;
   const pct = shownPercent();
   for (const bar of [$("#heroBar"), $("#taskBar")]) {
     bar.classList.toggle("indeterminate", pct === null);
     bar.firstElementChild.style.width = pct === null ? "" : `${pct}%`;
+    if (pct === null || !pr) bar.removeAttribute("aria-valuenow"); else bar.setAttribute("aria-valuenow", String(Math.floor(pr.pct)));
   }
   const translating = S.busy && S.busyLabel === "Çeviri";
   const label = S.analyzing && !S.busy ? "Analiz ediliyor" : (S.stage && S.stage.label) || (S.busy ? `${S.busyLabel || "İşlem"} sürüyor` : "");
@@ -661,7 +690,7 @@ function filtered() {
 }
 
 function filtersHtml() {
-  return `<div class="filters" role="tablist">${STATUS_FILTERS.map(([id, name]) => {
+  return `<div class="filters" role="tablist" aria-label="Durum">${STATUS_FILTERS.map(([id, name]) => {
     const count = id === "all" ? S.projects.length : S.projects.filter((p) => statusGroup(p) === id).length;
     return `<button class="filter ${S.filter === id ? "on" : ""}" role="tab" aria-selected="${S.filter === id}" data-filter="${id}">${name}<span>${count}</span></button>`;
   }).join("")}</div>`;
@@ -1067,12 +1096,12 @@ function renderEditor() {
     .map(([id, label, n]) => `<button class="filter ${tab === id ? "on" : ""}" role="tab" aria-selected="${tab === id}" data-edtab="${id}">${label}<span>${fmt(n)}</span></button>`).join("");
   $("#editorBody").innerHTML = `
     <div class="toolbar ed-bar">
-      <div class="filters" role="tablist">${tabs}</div>
+      <div class="filters" role="tablist" aria-label="Çeviriler">${tabs}</div>
       ${tab === "review" && ed.total ? `<button class="btn" id="edFix" ${S.busy ? "disabled" : ""} title="Turuncu satırları sorunlarıyla birlikte bir sohbet modeline (Gemini, OpenAI, Claude, Ollama, yerel Gemma 4) düzelttirir">${icon("sparkle")}${ed.kind ? "Bu türü düzelt" : "İncelenmelileri düzelt"}</button>` : ""}
       <span class="tx-spacer"></span>
       ${ed.undo ? `<button class="btn" id="edUndo" ${S.busy ? "disabled" : ""} title="Geri al: ${esc(ed.undo)}" aria-label="Geri al: ${esc(ed.undo)}">${icon("undo")}Geri al</button>` : ""}
       ${ed.sources.length > 1 ? `<select class="input" id="edModel" aria-label="Çeviri motoru">${ed.sources.map((x) => `<option value="${x.model}" ${x.model === ed.model ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select>` : ""}
-      <input class="input ed-search" id="edSearch" placeholder="Kaynak veya çeviride ara" value="${esc(ed.query)}" spellcheck="false">
+      <input class="input ed-search" id="edSearch" placeholder="Kaynak veya çeviride ara" aria-label="Kaynak veya çeviride ara" value="${esc(ed.query)}" spellcheck="false">
       <button class="btn ${ed.find ? "on" : ""}" id="edFindBtn" aria-expanded="${!!ed.find}">${icon("search")}Bul ve değiştir</button>
     </div>
     ${tab === "review" && (ed.kinds || []).length ? `<div class="filters ed-kinds" role="group" aria-label="Sorun türü">
@@ -1210,7 +1239,7 @@ async function loadGlossary() {
   const active = activeProject();
   if (g.kind === "project" && !active) g.kind = "general";
   const kinds = active ? [["project", `Bu oyun · ${active.title}`], ...GLOSSARY_KINDS] : GLOSSARY_KINDS;
-  $("#glossaryTabs").innerHTML = kinds.map(([id, label]) => `<button class="filter ${g.kind === id ? "on" : ""}" data-gkind="${id}">${esc(label)}</button>`).join("");
+  $("#glossaryTabs").innerHTML = kinds.map(([id, label]) => `<button class="filter ${g.kind === id ? "on" : ""}" aria-pressed="${g.kind === id}" data-gkind="${id}">${esc(label)}</button>`).join("");
   const panel = $("#glossaryProject");
   if (g.kind === "project") {
     const data = (await call("project_glossary_load")) || { rows: [], address: "sen", notes: "" };
@@ -1227,11 +1256,11 @@ async function loadGlossary() {
         <button class="btn" id="gScan" ${scannable ? "" : "disabled title='Bu motor için desteklenmiyor'"}>${icon("scan")}Karakterleri tara</button></div>
       <div class="form-grid">
         <div><div class="field-label">Hitap</div>
-          <div class="seg" id="gAddress"><button data-addr="sen" class="${data.address !== "siz" ? "on" : ""}">Sen (samimi)</button><button data-addr="siz" class="${data.address === "siz" ? "on" : ""}">Siz (resmi)</button></div></div>
+          <div class="seg" id="gAddress" role="group" aria-label="Hitap"><button data-addr="sen" class="${data.address !== "siz" ? "on" : ""}" aria-pressed="${data.address !== "siz"}">Sen (samimi)</button><button data-addr="siz" class="${data.address === "siz" ? "on" : ""}" aria-pressed="${data.address === "siz"}">Siz (resmi)</button></div></div>
         <div class="full"><div class="field-label">Oyun hakkında notlar</div>
-          <textarea class="input" id="gNotes" rows="3" placeholder="Ör. Ortaçağ fantastik dünya. Elena kraliçe, Marcus onun ağabeyi. Küfürler yumuşatılmasın.">${esc(data.notes)}</textarea></div>
+          <textarea class="input" id="gNotes" aria-label="Oyun hakkında notlar" rows="3" placeholder="Ör. Ortaçağ fantastik dünya. Elena kraliçe, Marcus onun ağabeyi. Küfürler yumuşatılmasın.">${esc(data.notes)}</textarea></div>
         ${data.engine === "unreal" ? `<div class="full"><div class="field-label">AES anahtarı <span style="color:var(--muted);font-weight:400">· yalnızca paketleri şifreli Unreal oyunları için</span></div>
-          <input class="input" style="font-family:var(--mono)" id="gAes" value="${esc(data.aes_key || "")}" placeholder="0x… (64 hane onaltılık veya base64)" spellcheck="false"></div>` : ""}
+          <input class="input" style="font-family:var(--mono)" id="gAes" aria-label="AES anahtarı" value="${esc(data.aes_key || "")}" placeholder="0x… (64 hane onaltılık veya base64)" spellcheck="false"></div>` : ""}
       </div>
       <div class="field-label people-label">Karakterler</div>
       <p class="field-hint">Cinsiyet ve üslup, karakterin geçtiği satırlarla birlikte modele gider.</p>
@@ -1296,12 +1325,28 @@ async function saveGlossary() {
 function renderGlossary() {
   const g = S.glossary;
   const q = fold(g.filter);
-  const rows = g.rows.map((r, i) => [r, i]).filter(([r]) => !q || fold(r.join(" ")).includes(q));
-  $("#glossaryTable").innerHTML = `<div class="trow head"><div>Kaynak terim</div><div>Karşılığı</div><div></div></div>` +
-    rows.map(([r, i]) => `<div class="trow"><div class="cell-src"><input data-g="${i}" data-c="0" value="${esc(r[0])}" spellcheck="false"></div>
-      <div class="cell-tr"><input data-g="${i}" data-c="1" value="${esc(r[1])}" spellcheck="false"></div>
-      <div class="cell-act"><button data-gdel="${i}" title="Sil">${icon("trash")}</button></div></div>`).join("");
+  g.shown = g.rows.map((r, i) => [r, i]).filter(([r]) => !q || fold(r.join(" ")).includes(q));
+  g.limit = Math.max(g.limit || 0, GLOSSARY_STEP);
+  $("#glossaryTable").innerHTML = `<div class="trow head"><div>Kaynak terim</div><div>Karşılığı</div><div></div></div>${glossaryRows(0, g.limit)}<i id="glossaryEnd"></i>`;
+  glossaryMore.disconnect();
+  if (g.shown.length > g.limit) glossaryMore.observe($("#glossaryEnd"));
 }
+
+const glossaryRows = (from, to) => S.glossary.shown.slice(from, to).map(([r, i]) => `<div class="trow">
+      <div class="cell-src"><input data-g="${i}" data-c="0" value="${esc(r[0])}" aria-label="Kaynak terim" spellcheck="false"></div>
+      <div class="cell-tr"><input data-g="${i}" data-c="1" value="${esc(r[1])}" aria-label="Karşılığı" spellcheck="false"></div>
+      <div class="cell-act"><button data-gdel="${i}" title="Sil">${icon("trash")}</button></div></div>`).join("");
+
+/* Uzun sözlük parça parça çizilir: tablonun sonu ekrana yaklaşınca sıradaki parça eklenir (arama her tuşta hızlı kalır). */
+const GLOSSARY_STEP = 150;
+const glossaryMore = new IntersectionObserver((seen) => {
+  if (!seen.some((e) => e.isIntersecting)) return;
+  const g = S.glossary, end = $("#glossaryEnd");
+  end.insertAdjacentHTML("beforebegin", glossaryRows(g.limit, g.limit + GLOSSARY_STEP));
+  g.limit += GLOSSARY_STEP;
+  glossaryMore.unobserve(end);
+  if (g.shown.length > g.limit) glossaryMore.observe(end);         // yeniden izle: hâlâ görünüyorsa bir parça daha gelir
+}, { root: $("#scroll"), rootMargin: "800px" });
 
 /* ── Yedekler ──────────────────────────────────────────────────────── */
 async function loadBackups() {
@@ -1371,11 +1416,11 @@ function renderProviders() {
   const p = PROVIDERS.find((x) => x.id === sel) || PROVIDERS[0];
   const isDefault = providerOf(S.settings.model) === p.id;
   const fields = p.fields.map(([name, label, type, span]) => `<div class="${span}"><div class="field-label">${label}</div>
-    ${type === "textarea" ? `<textarea class="input code" data-field="${name}" spellcheck="false">${esc(providerValue(name))}</textarea>`
-      : type === "gemini-select" ? geminiSelect(name)
-      : type === "ollama-select" ? ollamaSelect(name)
-      : type === "model" ? modelInput(p, name)
-      : `<input class="input" data-field="${name}" type="${type}" value="${esc(providerValue(name))}" spellcheck="false">`}</div>`).join("");
+    ${type === "textarea" ? `<textarea class="input code" data-field="${name}" aria-label="${esc(label)}" spellcheck="false">${esc(providerValue(name))}</textarea>`
+      : type === "gemini-select" ? geminiSelect(name, label)
+      : type === "ollama-select" ? ollamaSelect(name, label)
+      : type === "model" ? modelInput(p, name, label)
+      : `<input class="input" data-field="${name}" aria-label="${esc(label)}" type="${type}" value="${esc(providerValue(name))}" spellcheck="false">`}</div>`).join("");
   let extra = "";
   if (p.id === "local") {
     extra = `<div class="list">${localEngines().map((e) => `<div class="list-row"><div class="grow">
@@ -1400,15 +1445,15 @@ function renderProviders() {
 
 /* Model alanı: elle yazılabilir; bağlantı testi sağlayıcının model listesini öneri olarak doldurur. Boş bırakılırsa
    önerilen model (yoksa listeden hızlı bir sohbet modeli) kullanılır. */
-function modelInput(p, name) {
+function modelInput(p, name, label) {
   const models = (S.providerModels && S.providerModels[p.id]) || [];
   const hint = p.default_model ? `Boş: ${p.default_model}` : "Boş: otomatik seçilir";
-  return `<input class="input" data-field="${name}" list="models-${p.id}" value="${esc(providerValue(name))}" placeholder="${esc(hint)}" spellcheck="false">
+  return `<input class="input" data-field="${name}" aria-label="${esc(label)}" list="models-${p.id}" value="${esc(providerValue(name))}" placeholder="${esc(hint)}" spellcheck="false">
     <datalist id="models-${p.id}">${models.map((m) => `<option value="${esc(m)}">`).join("")}</datalist>
     ${models.length ? `<div class="field-hint">${fmt(models.length)} model bulundu; listeden seçebilirsin.</div>` : ""}`;
 }
 
-function ollamaSelect(name) {
+function ollamaSelect(name, label) {
   const current = providerValue(name) || "translategemma:4b";
   const info = S.ollamaInfo;
   if (!info && !S.ollamaLoading) {
@@ -1429,12 +1474,12 @@ function ollamaSelect(name) {
     : !info.running ? "Ollama çalışmıyor. ollama.com'dan kurup açtıktan sonra modeli buradan tek tıkla indirebilirsin."
     : info.family === "chat" ? "Seçili model genel bir sohbet modeli; çeviri için yukarıdaki modeller önerilir."
     : "Çeviri modelleri yalnızca çeviri yapar; kalite editörü için Gemini kullanılır.";
-  return `<input class="input" data-field="${name}" type="text" value="${esc(current)}" spellcheck="false">
+  return `<input class="input" data-field="${name}" aria-label="${esc(label)}" type="text" value="${esc(current)}" spellcheck="false">
     <div class="field-hint">${state}</div><div class="field-hint">TranslateGemma ve MiLMMT, Gemma kullanım şartlarına tabidir.</div>
     <div class="list" style="margin-top:8px">${cards}</div>`;
 }
 
-function geminiSelect(name) {
+function geminiSelect(name, label) {
   const current = providerValue(name) || "auto";
   const models = S.geminiModels || [];
   const list = models.includes(current) || current === "auto" ? models : [current, ...models];
@@ -1442,7 +1487,7 @@ function geminiSelect(name) {
     S.geminiLoading = true;
     call("gemini_models").then((m) => { S.geminiModels = m || []; S.geminiLoading = false; if (S.provSel === "gemini") renderProviders(); });
   }
-  return `<select class="input" data-field="${name}">
+  return `<select class="input" data-field="${name}" aria-label="${esc(label)}">
     <option value="auto" ${current === "auto" ? "selected" : ""}>Otomatik (önerilen)</option>
     ${list.map((m) => `<option value="${esc(m)}" ${m === current ? "selected" : ""}>Önce ${esc(m)}, sonra diğerleri</option>`).join("")}
   </select><div class="field-hint">${models.length ? `${models.length} uygun model bulundu. Seçilen model önce denenir; çalışmazsa diğerlerine geçilir.` : "Modeller yükleniyor…"}</div>`;
@@ -1526,9 +1571,13 @@ function llmActions(m, l, detail = false) {
       + (st.dir ? `<button class="btn" data-action="open-path" data-path="${esc(st.dir)}">${icon("folder")}Klasörü aç</button>` : "");
   }
   const selected = l.selected === m.id && S.settings.model === "local";
-  if (!m.installed) return `<button class="btn ${m.recommended ? "lime" : ""}" data-action="llm-download" data-id="${m.id}" ${S.busy ? "disabled" : ""}>${icon("download")}İndir (${fmt(Math.round(m.size / 1e8) / 10)} GB)</button>`;
+  const remove = `<button class="btn" data-action="llm-remove" data-id="${m.id}" ${S.busy ? "disabled" : ""}>${icon("trash")}Sil</button>`;
+  if (!m.installed) {                            // yarım kalan indirme kaldığı yerden sürer ya da silinip yeri boşaltılır
+    const text = m.partial ? `Sürdür (%${Math.floor((m.partial / m.size) * 100)})` : `İndir (${fmt(Math.round(m.size / 1e8) / 10)} GB)`;
+    return `<button class="btn ${m.recommended ? "lime" : ""}" data-action="llm-download" data-id="${m.id}" ${S.busy ? "disabled" : ""}>${icon("download")}${text}</button>${m.partial ? remove : ""}`;
+  }
   return `<button class="btn ${selected ? "" : "lime"}" data-action="llm-use" data-id="${m.id}" ${selected ? "disabled" : ""}>${icon("check")}${selected ? "Kullanılıyor" : "Kullan"}</button>
-    <button class="btn" data-action="llm-remove" data-id="${m.id}" ${S.busy ? "disabled" : ""}>${icon("trash")}Sil</button>`;
+    ${remove}`;
 }
 
 /* Ayrıntılı satır ("Tüm modeller"): puanlar sayıyla, gereksinim ve hız */
@@ -1587,7 +1636,7 @@ function renderLlm() {
       <div class="row-actions" style="margin:0">${llmActions(rec, l)}</div></section>` : ""}
     <div class="mt-bar"><h3 class="section-title small">Tüm modeller</h3>
       <span class="pill ${runtime ? "ok" : ""}">${runtime ? "Çalışma ortamı kurulu" : "Çalışma ortamı ilk indirmede kurulur"}</span>
-      <div class="filters" role="tablist">${tabs.map(([id, label]) => `<button class="filter ${tab === id ? "on" : ""}" role="tab" aria-selected="${tab === id}" data-llmtab="${id}">${esc(label)}</button>`).join("")}</div></div>
+      <div class="filters" role="tablist" aria-label="Tüm modeller">${tabs.map(([id, label]) => `<button class="filter ${tab === id ? "on" : ""}" role="tab" aria-selected="${tab === id}" data-llmtab="${id}">${esc(label)}</button>`).join("")}</div></div>
     <div class="mt-table"><div class="mt-row head"><span>Model</span><span>Kalite</span><span>Hız</span><span>Boyut</span><span></span></div>
       ${shown.map((m) => llmTableRow(m, l)).join("") || `<div class="empty" style="margin:16px;border:0">Bu grupta model yok.</div>`}</div>
     <button class="btn llm-toggle ${S.llmAll ? "open" : ""}" data-action="llm-all">${icon("chev-r")}${S.llmAll ? "Ayrıntıları gizle" : "Puanları ve gereksinimleri göster"}</button>
@@ -1739,7 +1788,7 @@ function renderOcrReader(reader) {
       : !reader.supported ? "PP-OCR oyunun dilini tanımıyor; bu dilde Windows OCR kullanılır."
         : "PP-OCR daha doğru okur, Windows OCR daha az işlemci kullanır."}</span></div>
     <div class="set-ctl">${reader.ready
-      ? `<div class="seg"><button data-reader="pp" class="${on ? "on" : ""}">PP-OCR</button><button data-reader="windows" class="${on ? "" : "on"}">Windows OCR</button></div>
+      ? `<div class="seg" role="group" aria-label="Yazı okuyucu"><button data-reader="pp" class="${on ? "on" : ""}" aria-pressed="${on}">PP-OCR</button><button data-reader="windows" class="${on ? "" : "on"}" aria-pressed="${!on}">Windows OCR</button></div>
         <button class="btn" data-action="ocr-reader-remove">Kaldır</button>`
       : `<button class="btn" data-action="ocr-reader-install" ${S.busy ? "disabled" : ""}>${icon("download")}PP-OCR'ı indir (≈${reader.mb || 47} MB)</button>`}</div>`);
 }
@@ -1757,7 +1806,7 @@ function renderOcr() {
     Object.entries(S.state.model_labels).map(([id, label]) => `<option value="${id}" ${id === sel ? "selected" : ""}>${esc(label)}</option>`).join("");
   $("#ocrInterval").value = S.settings.ocr_interval || 350;
   $("#ocrIntervalVal").textContent = `${S.settings.ocr_interval || 350} ms`;
-  $$("#ocrPlace button").forEach((b) => b.classList.toggle("on", b.dataset.place === (S.settings.ocr_place || "below")));
+  markOn($$("#ocrPlace button"), (b) => b.dataset.place === (S.settings.ocr_place || "below"));
   $("#ocrSpeakToggle").checked = !!S.settings.ocr_speak;
   $("#ocrState").className = `pill ${o.available ? "ok" : "warn"}`;
   $("#ocrState").textContent = o.available ? (o.pin_active ? "Canlı çeviri açık" : "Hazır") : "Kullanılamıyor";
@@ -1819,7 +1868,7 @@ function renderBell() {
 
 function renderDrawer() {
   const tools = $("#drawerTools"), body = $("#drawerBody");
-  $$("#drawerTabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === S.drawerTab));
+  markOn($$("#drawerTabs button"), (b) => b.dataset.tab === S.drawerTab);
   if (S.drawerTab === "notifs") {
     tools.innerHTML = `<span>${S.notifs.length ? `${S.notifs.length} bildirim` : ""}</span>${S.notifs.length ? '<button data-action="clear-notifs">Temizle</button>' : ""}`;
     body.innerHTML = S.notifs.length ? S.notifs.map((n) => `
@@ -1847,6 +1896,7 @@ function toggleDrawer(open, tab) {
   if (tab) S.drawerTab = tab;
   if (!next && $("#drawer").contains(document.activeElement)) $("#bellBtn").focus();       // panel gizlenince odak kaybolmasın
   $("#drawer").classList.toggle("open", next);
+  $("#bellBtn").setAttribute("aria-expanded", String(next));
   if (next) { renderDrawer(); $("#toasts").replaceChildren(); }
 }
 
@@ -1887,6 +1937,7 @@ function appendLog(lines) {
 function toast({ title, text = "", tone = "info", icon: ic }) {
   const el = document.createElement("div");
   el.className = `toast ${tone}`;
+  if (tone === "error") el.setAttribute("role", "alert");
   el.innerHTML = `<div class="notif-icon">${icon(ic && ic !== "bell" ? ic : NOTIF_ICON[tone] || "bell")}</div><div><b>${esc(title)}</b>${text ? `<span>${esc(text)}</span>` : ""}</div>`;
   el.addEventListener("click", () => { el.remove(); toggleDrawer(true, "notifs"); });
   $("#toasts").appendChild(el);
@@ -1965,7 +2016,7 @@ function renderLangMenu() {
   const ui = S.ui || { language: "tr", languages: [] };
   $("#langCode").textContent = (ui.language || "tr").split("-")[0].toUpperCase();
   $("#langMenu").innerHTML = `<div class="lang-head">Arayüz dili</div>` + ui.languages.map((l) =>
-    `<button data-lang="${esc(l.code)}" class="${l.code === ui.language ? "on" : ""}" data-no-i18n>
+    `<button data-lang="${esc(l.code)}" class="${l.code === ui.language ? "on" : ""}" aria-pressed="${l.code === ui.language}" data-no-i18n>
       <span>${esc(l.label)}</span>${l.code === ui.language ? icon("check") : ""}</button>`).join("");
 }
 
@@ -1987,14 +2038,10 @@ async function setUiLanguage(code, silent) {
   }
 }
 
-$("#langBtn").addEventListener("click", (ev) => { ev.stopPropagation(); $("#langMenu").classList.toggle("hidden"); });
 $("#langMenu").addEventListener("click", (ev) => {
   const item = ev.target.closest("[data-lang]");
-  if (!item) return;
-  $("#langMenu").classList.add("hidden");
-  if (item.dataset.lang !== S.ui.language) setUiLanguage(item.dataset.lang);
+  if (item && item.dataset.lang !== S.ui.language) setUiLanguage(item.dataset.lang);
 });
-document.addEventListener("click", (ev) => { if (!ev.target.closest("#langPick")) $("#langMenu").classList.add("hidden"); });
 
 /* ── Olaylar ───────────────────────────────────────────────────────── */
 document.addEventListener("click", async (ev) => {
@@ -2017,7 +2064,7 @@ document.addEventListener("click", async (ev) => {
   if (el.dataset.filter) { S.filter = el.dataset.filter; renderLibraries(); return; }
   if (el.dataset.sample) { $("#txInput").value = SAMPLES[Number(el.dataset.sample)][1]; runTranslate(true); return; }
   if (el.dataset.prov) { S.provSel = el.dataset.prov; renderProviders(); return; }
-  if (el.dataset.gkind) { S.glossary.kind = el.dataset.gkind; loadGlossary(); return; }
+  if (el.dataset.gkind) { S.glossary.kind = el.dataset.gkind; S.glossary.limit = 0; loadGlossary(); return; }
   if (el.dataset.gdel) { S.glossary.rows.splice(Number(el.dataset.gdel), 1); renderGlossary(); return; }
   const path = el.dataset.path;
   switch (el.dataset.action) {
@@ -2103,7 +2150,8 @@ document.addEventListener("click", async (ev) => {
     case "llm-remove": {
       const m = ((S.models.llm || {}).models || []).find((x) => x.id === el.dataset.id);
       if (m && await askYesNo({ title: "Modeli sil", yes: "Sil", danger: true,
-        text: `${m.label} silinsin mi? Tekrar kullanmak için yeniden indirmen gerekir.` }).answer) {
+        text: m.installed ? `${m.label} silinsin mi? Tekrar kullanmak için yeniden indirmen gerekir.`
+          : `${m.label} modelinin yarım kalan indirmesi silinsin mi? Sonra indirirsen baştan başlar.` }).answer) {
         const l = await call("remove_local_model", el.dataset.id);
         if (l) { S.models.llm = l; renderModels(); renderProviders(); }
       }
@@ -2295,11 +2343,12 @@ $("#glossaryTable").addEventListener("input", (ev) => {
   const t = ev.target;
   if (t.dataset.g !== undefined) S.glossary.rows[Number(t.dataset.g)][Number(t.dataset.c)] = t.value;
 });
-$("#glossarySearch").addEventListener("input", (ev) => { S.glossary.filter = ev.target.value; renderGlossary(); });
+$("#glossarySearch").addEventListener("input", (ev) => { S.glossary.filter = ev.target.value; S.glossary.limit = 0; renderGlossary(); });
 $("#glossaryAdd").addEventListener("click", () => {
   // "Terim ekle" tablonun altında: yeni satır sona eklenir ve görünür olur
   S.glossary.rows.push(["", ""]);
   S.glossary.filter = "";
+  S.glossary.limit = S.glossary.rows.length;
   $("#glossarySearch").value = "";
   renderGlossary();
   const input = $(`#glossaryTable [data-g="${S.glossary.rows.length - 1}"][data-c="0"]`);
@@ -2330,7 +2379,7 @@ $("#glossaryProject").addEventListener("click", async (e) => {
   const addr = e.target.closest("[data-addr]");
   if (addr) {
     S.glossary.address = addr.dataset.addr;
-    $$("#gAddress button").forEach((b) => b.classList.toggle("on", b === addr));
+    markOn($$("#gAddress button"), (b) => b === addr);
   }
   if (e.target.closest("#gScan")) {
     const res = await call("project_scan_characters");
@@ -2419,11 +2468,18 @@ $("#hybridToggle").addEventListener("change", (e) => { $("#hybridEngineRow").hid
 $("#hybridEngine").addEventListener("change", (e) => updateSettings({ hybrid_engine: e.target.value }));
 $("#ocrSpeakToggle").addEventListener("change", (e) => updateSettings({ ocr_speak: e.target.checked }));
 $("#updateBtn").addEventListener("click", () => openUpdate(!(S.update && S.update.available)));
-/* Açılır menüler (Editör'deki dışa / içe aktar): düğmeyle açılır, dışarı ya da bir seçeneğe tıklayınca kapanır */
+/* Açılır menüler: [data-menu] düğmesi açar; dışarı ya da bir seçeneğe tıklayınca ve Esc ile kapanır. Durum aria-expanded'da da durur. */
+const menuOf = (opener) => $(`#${opener.dataset.menu}`);
+function closeMenus(except) {
+  const open = $$("[data-menu]").filter((o) => o !== except && menuOf(o) && !menuOf(o).classList.contains("hidden"));
+  open.forEach((o) => { menuOf(o).classList.add("hidden"); o.setAttribute("aria-expanded", "false"); });
+  return open[0] || null;
+}
 document.addEventListener("click", (e) => {
   const opener = e.target.closest("[data-menu]");
-  $$(".pop-menu").forEach((m) => { if (!opener || m.id !== opener.dataset.menu) m.classList.add("hidden"); });
-  if (opener) $(`#${opener.dataset.menu}`).classList.toggle("hidden");
+  const closed = closeMenus(opener);
+  if (closed && menuOf(closed).contains(document.activeElement)) closed.focus();       // seçilen satır gizlenince odak kaybolmasın
+  if (opener) opener.setAttribute("aria-expanded", String(!menuOf(opener).classList.toggle("hidden")));
 }, true);
 $("#llmPanel").addEventListener("click", (e) => {
   const tab = e.target.closest("[data-llmtab]");
@@ -2455,7 +2511,10 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();      // editörde Ctrl+S: değişiklikleri kaydet
     saveEditor();
   }
-  else if (e.key === "Escape") { if (S.tour != null) endTour(); else toggleDrawer(false); }
+  else if (e.key === "Escape") {
+    const opener = S.tour == null && closeMenus();
+    if (opener) opener.focus(); else if (S.tour != null) endTour(); else toggleDrawer(false);
+  }
   else if ((e.key === "Enter" || e.key === " ") && e.target.getAttribute && e.target.getAttribute("role") === "button"
            && e.target.tagName !== "BUTTON") { e.preventDefault(); e.target.click(); }    // kart gibi düğme olmayan öğeler
 });
@@ -2516,7 +2575,7 @@ const TOURS = {
     ["#targetSelect", "Diller", "Hedef dil Türkçe seçili. Kaynak dili çoğu zaman olduğu gibi bırakabilirsin; Capri kendisi algılar."],
     ["#modelSelect", "Çeviri motoru", "Çeviriyi yapacak yapay zekâ. Anahtarın yoksa Yerel Modeller sayfasından internetsiz bir model indirip burada seçebilirsin."],
     ["#advToggle", "Gelişmiş ayarlar", "Yedek, kalite editörü ve bildirim gibi seçenekler burada. Yedek açık kalsın: beğenmezsen oyunu tek tıkla eski hâline döndürürsün."],
-    ['#heroActions [data-action="translate"]', "Çeviriyi başlat", "Hazır olunca bu düğmeye bas. İlerleme burada görünür; durdurursan kaldığı yerden, yeniden ödemeden devam eder."],
+    [() => $('#heroActions > [data-action="translate"]') || $("#heroActions"), "Çeviriyi başlat", "Hazır olunca bu düğmeye bas. İlerleme burada görünür; durdurursan kaldığı yerden, yeniden ödemeden devam eder."],
     ['.nav[data-page="editor"]', "Bittikten sonra", "Çeviri Editörü'nde satırları okuyup düzeltebilir, değişiklikleri oyuna uygulayabilirsin."],
     ['.nav[data-page="backups"]', "Geri dönmek istersen", "Yedekler sayfasından oyunu tek tıkla orijinal hâline döndürürsün. İyi çeviriler!"],
   ] },

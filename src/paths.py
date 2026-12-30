@@ -36,7 +36,7 @@ def harden_stdio() -> None:
             continue
         try:
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
-        except Exception:
+        except Exception:           # akışın kodlaması değiştirilemiyor: olduğu gibi kullanılır
             pass
 
 

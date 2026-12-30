@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
+import swallowed
 import untranslated
 from languages import SUPPORTED_LANGUAGES
 
@@ -111,7 +112,7 @@ def generator_available() -> bool:
     try:
         import TypeTreeGeneratorAPI  # noqa: F401
         return True
-    except Exception:
+    except Exception:        # isteğe bağlı okuyucu kurulu değil
         return False
 
 
@@ -249,6 +250,7 @@ def script_class(obj: Any) -> str:
     try:
         return obj.parse_monobehaviour_head().m_Script.deref_parse_as_object().m_ClassName or ""
     except Exception:
+        swallowed.note("Unity bileşen adı")
         return ""
 
 
@@ -264,6 +266,7 @@ def read_exact(obj: Any) -> Optional[Tuple[Any, dict]]:
         TypeTreeHelper.write_typetree(tree, node, writer, obj.assets_file)
         return (node, tree) if writer.bytes == obj.get_raw_data() else None
     except Exception:
+        swallowed.note("Unity bileşeni")
         return None
 
 
@@ -516,6 +519,7 @@ def _resolve(assets_file: Any, pointer: dict) -> Optional[Tuple[str, int]]:
     try:
         return Path(assets_file.externals[file_id - 1].path).name, path_id
     except Exception:
+        swallowed.note("Unity dış başvurusu")
         return None
 
 
@@ -531,6 +535,7 @@ def _font_cmap(obj: Any) -> Set[int]:
             path.write_bytes(data)
             return set(FontChecker._read_cmap(path))
     except Exception:
+        swallowed.note("Unity fontu")
         return set()
 
 
@@ -857,6 +862,7 @@ def _scan(info: Any, log: LogFn, source: str, handled: Set[Tuple[str, int]]) -> 
                     try:
                         tree = obj.read_typetree()
                     except Exception:
+                        swallowed.note("Unity tablosu")
                         continue
                     found = [(p, v) for p, v in _strings(tree, []) if p and p[0] not in ("m_Name", "m_Script")
                              and not _id_field(p) and td.sentence_score(v, source) >= td.LABEL]
@@ -1136,6 +1142,7 @@ def _verify(data: bytes, info: Any, expected: Dict[Tuple[str, int], List[Tuple[A
             found += 1
         return found == len(expected)
     except Exception:
+        swallowed.note("Yazılan Unity dosyasını denetleme")
         return False
     finally:
         gc.collect()

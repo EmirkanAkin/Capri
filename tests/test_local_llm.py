@@ -135,6 +135,54 @@ def test_server_starts_on_demand_reuses_and_switches_models(fake_runtime):
     assert not server.running()
 
 
+def test_only_capri_can_use_the_server(fake_runtime):
+    """Sunucu bilgisayardaki her programa açık bir kapıdır: anahtar her açılışta yenidir ve komut satırında görünmez."""
+    import urllib.error
+    import urllib.request
+    server, launched = fake_runtime
+    local_llm.translate_one("translategemma-4b", "Hello.", "en", "tr", log=lambda s: None)
+    first = server._key
+    assert len(first) >= 32 and not any(first in str(arg) for arg in launched[0])
+    for headers in ({}, {"Authorization": "Bearer yanlış".encode("ascii", "ignore").decode()}):
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(urllib.request.Request(f"{server.url}/completion", b"{}", headers), timeout=5)
+        assert refused.value.code == 401
+    local_llm.translate_one("milmmt-4b", "Hi.", "en", "tr", log=lambda s: None)
+    assert server._key != first
+
+
+def test_unfinished_model_is_listed_and_can_be_deleted(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_llm, "models_dir", lambda: tmp_path)
+    spec = next(m for m in local_llm.CATALOG if "newer" not in m)
+    old = next((m for m in local_llm.CATALOG if "newer" in m), None)
+    listed = lambda: {m["id"]: m for m in local_llm.status(8.0)["models"]}  # noqa: E731
+    assert listed()[spec["id"]]["partial"] == 0
+    assert old is None or old["id"] not in listed()
+    for item in filter(None, (spec, old)):
+        path = local_llm.model_path(item["id"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        download.part_path(path).write_bytes(b"x" * 123)
+        assert listed()[item["id"]]["partial"] == 123 and not listed()[item["id"]]["installed"], "yarım kalan eski model de silinebilsin"
+        local_llm.remove_model(item["id"])
+        assert not download.part_path(path).exists()
+
+
+def test_stopped_model_download_refreshes_the_page(tmp_path, monkeypatch):
+    bridge = make_bridge(tmp_path, monkeypatch)
+    monkeypatch.setattr(local_llm, "server_exe", lambda *_a: Path("llama-server.exe"))
+    sent, said = [], []
+
+    def stop(*_args, **_kw):
+        error = download.DownloadCancelled()
+        error.kept = True
+        raise error
+    monkeypatch.setattr(local_llm, "install_model", stop)
+    monkeypatch.setattr(bridge._ui, "emit", lambda event, data=None: sent.append(event))
+    monkeypatch.setattr(bridge, "_notify", lambda title, text="", *_a, **_k: said.append(text))
+    run_sync(bridge, "download_local_model", local_llm.CATALOG[0]["id"])
+    assert "models" in sent and any("kaldığı yerden sürer" in text for text in said), (sent, said)
+
+
 def test_server_crash_is_reported_with_log(fake_runtime, monkeypatch):
     server, _ = fake_runtime
     server.extra_args = ["--crash"]

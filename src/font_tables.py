@@ -8,8 +8,9 @@ kullanır. Desteklenmeyen ya da bozuk dosyada boş sonuç döner; çağıran ken
 from __future__ import annotations
 
 import struct
-import zlib
 from typing import Dict, Optional
+
+from fileio import inflate
 
 # Tercih sırası: Windows tam Unicode, Unicode tam / BMP, Windows BMP, eski Unicode
 _SUBTABLES = ((3, 10), (0, 4), (0, 6), (3, 1), (0, 3), (0, 1), (0, 0))
@@ -23,7 +24,7 @@ def tables(data: bytes) -> Dict[bytes, bytes]:
         for i in range(count):
             tag, offset, comp, orig, _sum = struct.unpack_from(">4sIIII", data, 44 + 20 * i)
             raw = data[offset:offset + comp]
-            out[tag] = zlib.decompress(raw) if comp < orig else raw
+            out[tag] = inflate(raw, orig) if comp < orig else raw
     elif data[:4] in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
         count = struct.unpack_from(">H", data, 4)[0]
         for i in range(count):

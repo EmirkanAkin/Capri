@@ -25,6 +25,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from fileio import MAX_UNPACKED
+
 try:
     import lz4.block as _lz4
 except ImportError:  # pragma: no cover - UnityPy ile birlikte gelir
@@ -266,6 +268,8 @@ def _unpack(data: bytes, at: int) -> Tuple[bytes, bytes]:
     if _lz4 is None:
         raise WolfFormatError("LZ4 kitaplığı yok")
     dec, enc = struct.unpack_from("<II", data, at)
+    if dec > MAX_UNPACKED:
+        raise WolfFormatError("açılan veri çok büyük")
     if at + 8 + enc > len(data):
         raise WolfFormatError("sıkıştırılmış veri eksik")
     body = _lz4.decompress(data[at + 8:at + 8 + enc], uncompressed_size=dec)

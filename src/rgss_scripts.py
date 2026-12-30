@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 import text_discovery as td
+from fileio import atomic_write, inflate
 
 LogFn = Callable[[str], None]
 
@@ -124,8 +125,8 @@ def sections(obj) -> Iterator[Tuple[int, str, object, str]]:
             continue
         title = sec.items[1].text if isinstance(sec.items[1], RString) else str(i)
         try:
-            source = zlib.decompress(sec.items[2].data).decode("utf-8")
-        except (zlib.error, UnicodeDecodeError):
+            source = inflate(sec.items[2].data).decode("utf-8")
+        except (zlib.error, ValueError):
             continue
         yield i, title, sec.items[2], source
 
@@ -160,7 +161,6 @@ def read_scripts(path: Path, lang: Optional[str] = None):
 
 def write_scripts(path: Path, translations: Dict[str, str], log: LogFn = print) -> int:
     import rgss_marshal
-    from fileio import atomic_write
     obj, picked = read_scripts(path)
     total = 0
     for _i, (title, node, source, lits) in picked.items():

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+import swallowed
 from fileio import atomic_write_text, copy_durable, inside, replace_file, safe_rel
 
 LogFn = Callable[[str], None]
@@ -50,6 +51,7 @@ def quick_hash(path: Path) -> str:
                 h.update(f.read(65536))
         return h.hexdigest()
     except Exception:
+        swallowed.note("Dosya özeti", path.name)
         return ""
 
 
@@ -207,7 +209,7 @@ def list_game_backups(game_root: Path) -> List[BackupEntry]:
                         ))
                         continue
                     except Exception:
-                        pass
+                        swallowed.note("Yedek kaydı", item.name)
 
                 f_count = len([f for f in item.rglob("*") if f.is_file()])
                 engine = "unity" if "unity" in item.name else ("unreal" if "unreal" in item.name else "genel")
@@ -236,7 +238,7 @@ def list_game_backups(game_root: Path) -> List[BackupEntry]:
                         size_bytes=item.stat().st_size,
                     ))
                 except Exception:
-                    pass
+                    swallowed.note("Yedek arşivi", item.name)
 
     backups.sort(key=lambda b: b.path.stat().st_mtime if b.path.exists() else 0, reverse=True)
     return backups

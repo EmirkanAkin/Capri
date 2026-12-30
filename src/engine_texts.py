@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import cloud_providers
+import swallowed
 import unchanged
 from engine_common import (Glossary, LogFn, ProgressFn, ProgressTracker, TranslationCache, interjection_only,
                            localize_interjection)
@@ -46,7 +47,8 @@ def translate_texts(
     if cache_path.exists():
         try:
             cache = json.loads(cache_path.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, ValueError):
+            swallowed.note("Kayıtlı çevirileri okuma", cache_path.name)
             cache = {}
     from project_store import approved_lines
     approved = approved_lines(cache_path, cache)         # Editör'de onaylanan satır sözlük ve kurallardan önce gelir

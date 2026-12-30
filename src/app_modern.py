@@ -37,6 +37,7 @@ import gpu_runtime
 import patch_safety
 import project_store
 import providers as prov
+import swallowed
 import text_discovery
 from app_settings import DEFAULT_SETTINGS, load_settings, save_settings
 from backup_actions import BackupActions
@@ -167,6 +168,7 @@ class CapriBridge(GameAnalysis, TranslationJob, EngineSteps, TranslationQueue, Q
     def __init__(self):
         self._ui = UiChannel()
         self._ui.log_file = project_store.DATA_DIR / "capri.log"
+        swallowed.sink = self._ui.log
         self._window = None
         self._library = ProjectLibrary()
         self._library.recover_interrupted()
@@ -369,9 +371,10 @@ class CapriBridge(GameAnalysis, TranslationJob, EngineSteps, TranslationQueue, Q
             except TranslationCancelled as stop:
                 outcome = self._taskbar.paused
                 self._task_cancelled(label, *stop.args)
-            except DownloadCancelled:
+            except DownloadCancelled as stop:
                 outcome = self._taskbar.paused
-                self._task_cancelled(label, "Yarım kalan dosya silindi; istediğinde yeniden indirebilirsin.")
+                self._task_cancelled(label, "İnen bölüm duruyor; yeniden indirdiğinde kaldığı yerden sürer." if stop.kept
+                                     else "Yarım kalan dosya silindi; istediğinde yeniden indirebilirsin.")
             except UserError as exc:
                 outcome = self._taskbar.error
                 self._task_failed(label, {"title": f"{label} yapılamadı", "hint": str(exc), "detail": "",
@@ -483,7 +486,7 @@ class CapriBridge(GameAnalysis, TranslationJob, EngineSteps, TranslationQueue, Q
         self._emit_stats()
         try:
             user = getpass.getuser()
-        except Exception:
+        except Exception:       # bazı kurulumlarda ad okunamaz: karşılama adsız yazılır
             user = ""
         return {
             "version": APP_VERSION,
@@ -776,16 +779,16 @@ class CapriBridge(GameAnalysis, TranslationJob, EngineSteps, TranslationQueue, Q
             import local_llm
             local_llm.SERVER.stop()   # dahili model sunucusu ekran kartı belleğini bırakır
         except Exception:
-            pass
+            swallowed.note("Yerel model sunucusunu kapatma")
         for win in list(self._ocr_win.values()):
             try:
                 win.destroy()
-            except Exception:
+            except Exception:        # pencere zaten kapanmış olabilir
                 pass
         if self._window:
             try:
                 self._window.destroy()
-            except Exception:
+            except Exception:        # pencere zaten kapanmış olabilir
                 pass
 
 
@@ -822,7 +825,7 @@ def main() -> None:
     try:  # görev çubuğunda python yerine Capri simgesiyle ayrı grup
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Capri.GameTranslator")
     except Exception:
-        pass
+        swallowed.note("Görev çubuğu kimliği")
 
     bridge = CapriBridge()
     window = webview.create_window(

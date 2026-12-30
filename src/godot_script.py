@@ -21,6 +21,8 @@ import re
 import struct
 from typing import List
 
+from fileio import MAX_UNPACKED
+
 XOR = 0xB6
 
 
@@ -131,6 +133,8 @@ def _zstd(data: bytes, size: int) -> bytes:
         import zstandard
     except ImportError as exc:                        # pragma: no cover - exe ile gelir
         raise GodotScriptError("sıkıştırılmış betik için zstandard gerekli") from exc
+    if size > MAX_UNPACKED:
+        raise GodotScriptError("açılan betik çok büyük")
     out = zstandard.ZstdDecompressor().decompress(data, max_output_size=size)
     if len(out) != size:
         raise GodotScriptError("açılan betik boyu tutmuyor")

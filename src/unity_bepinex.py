@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
+import swallowed
 from engine_common import LogFn
 from fileio import atomic_write_text
 
@@ -48,7 +49,7 @@ def detect_unity_architecture(game_root: Path) -> Tuple[str, str]:
                     arch = "x86"
                     break
             except Exception:
-                pass
+                swallowed.note("Oyunun 32 / 64 bit ayrımı")
 
     return arch, runtime
 

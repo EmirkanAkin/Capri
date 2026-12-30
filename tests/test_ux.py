@@ -807,8 +807,13 @@ def test_workflows_are_valid_yaml():
     folder = SRC.parent / ".github" / "workflows"
     release = yaml.safe_load((folder / "release.yml").read_text(encoding="utf-8"))
     test = yaml.safe_load((folder / "test.yml").read_text(encoding="utf-8"))
-    assert release["permissions"] == {"contents": "write"} and test["jobs"]["test"]["runs-on"] == "windows-2025"
-    assert any("--check-tag" in step.get("run", "") for step in release["jobs"]["release"]["steps"])
+    audit = yaml.safe_load((folder / "audit.yml").read_text(encoding="utf-8"))
+    assert release["permissions"] == {} and test["jobs"]["test"]["runs-on"] == "windows-2025"
+    jobs = release["jobs"]
+    assert any("--check-tag" in step.get("run", "") for step in jobs["test"]["steps"])
+    assert jobs["build"]["needs"] == "test" and jobs["publish"]["needs"] == "build"
+    assert [name for name, job in jobs.items() if "write" in job["permissions"].values()] == ["publish"]
+    assert audit["permissions"] == {"contents": "read"}
 
 
 def test_folder_names_become_readable_titles(tmp_path):

@@ -12,7 +12,7 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from fileio import parsing
+from fileio import inflate, parsing
 
 
 class RestrictedUnpickler(pickle.Unpickler):
@@ -41,7 +41,7 @@ def read_rpa_index(path: Path) -> tuple[str, dict]:
         else:
             raise ValueError(f"Desteklenmeyen RPA biçimi: {path.name}")
         handle.seek(offset)
-        index = RestrictedUnpickler(io.BytesIO(zlib.decompress(handle.read()))).load()
+        index = RestrictedUnpickler(io.BytesIO(inflate(handle.read()))).load()
         decoded = {}
         for name, chunks in index.items():
             fixed = []

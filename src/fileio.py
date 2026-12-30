@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -51,6 +52,24 @@ def parsing(path: Union[str, Path]) -> Iterator[None]:
         raise
     except Exception as error:
         raise ValueError(f"{Path(path).name} bozuk: {type(error).__name__}: {error}") from error
+
+
+MAX_UNPACKED = 512 << 20          # tek bir dizin, betik ya da metin dosyası için; gerçek oyunlarda bunun çok altında
+
+
+def inflate(data: bytes, size: Optional[int] = None, wbits: int = zlib.MAX_WBITS) -> bytes:
+    """Oyundan gelen zlib verisini açar. size: dosyada yazan açık boy. Birkaç KB'lık bozuk ya da kötü niyetli veri belleği
+    dolduramaz: yazandan ya da MAX_UNPACKED'den büyük açılan veride durup ValueError verir."""
+    limit = MAX_UNPACKED if size is None else size
+    if limit > MAX_UNPACKED:
+        raise ValueError(f"açılınca çok büyük: {limit} bayt")
+    unpacker = zlib.decompressobj(wbits)
+    out = unpacker.decompress(data, limit + 1)
+    if len(out) > limit:
+        raise ValueError("açılan veri beklenenden büyük")
+    if not unpacker.eof:
+        raise zlib.error("incomplete or truncated stream")
+    return out
 
 
 def temp_path(path: Path) -> Path:
@@ -130,4 +149,4 @@ def copy_durable(source: Union[str, Path], target: Union[str, Path]) -> Path:
     return Path(target)
 
 
-__all__ = ["atomic_write", "atomic_write_text", "copy_durable", "inside", "parsing", "replace_file", "safe_rel", "sync_files", "temp_path"]
+__all__ = ["atomic_write", "atomic_write_text", "copy_durable", "inflate", "inside", "parsing", "replace_file", "safe_rel", "sync_files", "temp_path"]

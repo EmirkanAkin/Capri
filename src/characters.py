@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+import swallowed
 from project_store import read_json
 
 CHARACTER_DEFINE = re.compile(
@@ -39,6 +40,7 @@ def renpy_script_texts(game_dir: Path) -> List[str]:
                         data += prefix + handle.read(length - len(prefix))
                     texts.append(data.decode("utf-8", errors="ignore"))
         except Exception:
+            swallowed.note("Karakterler için arşiv okuma")
             continue
     return texts
 

@@ -14,6 +14,8 @@ import threading
 from ctypes import wintypes as wt
 from typing import Callable, Optional
 
+import swallowed
+
 NONE, INDETERMINATE, NORMAL, ERROR, PAUSED = 0x0, 0x1, 0x2, 0x4, 0x8
 _SCALE = 1000            # değer binde bir hassasiyetle gönderilir
 _CLSID = "{56FDF344-FD6D-11d0-958A-006097C9A090}"   # CLSID_TaskbarList
@@ -133,6 +135,7 @@ class TaskbarProgress:
             try:
                 self._hwnd = int(self._find_window() or 0)
             except Exception:
+                swallowed.note("Capri penceresini bulma")
                 self._hwnd = 0
         return self._hwnd
 
@@ -141,6 +144,7 @@ class TaskbarProgress:
             ctypes.windll.ole32.CoInitializeEx(None, 0x2)   # COINIT_APARTMENTTHREADED
             taskbar = _TaskbarList()
         except Exception:
+            swallowed.note("Görev çubuğuna bağlanma")
             self.available = False
             return
         try:
@@ -166,7 +170,7 @@ class TaskbarProgress:
                         results.append(taskbar.set_value(hwnd, value, _SCALE))
                     self.results = results
                 except Exception:
-                    pass
+                    swallowed.note("Görev çubuğu ilerlemesi")
         finally:
             taskbar.release()
             ctypes.windll.ole32.CoUninitialize()

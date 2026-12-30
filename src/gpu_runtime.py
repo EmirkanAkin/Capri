@@ -318,7 +318,8 @@ def install(log: LogFn = print, progress: Optional[ProgressFn] = None) -> Dict[s
         log(f"PyTorch {torch['version']} ({torch['variant']}) indiriliyor…")
         target = downloads / torch["name"]
         if not download.verified(target, torch["sha256"]):
-            download.fetch(torch["url"], target, torch["sha256"], label=f"PyTorch {torch['version']}", progress=in_mb(progress))
+            download.fetch(torch["url"], target, torch["sha256"], label=f"PyTorch {torch['version']}", progress=in_mb(progress),
+                           resume=True)
         log("PyTorch kuruluyor (dosyalar açılıyor)…")
         _install_wheel(target)
         target.unlink(missing_ok=True)

@@ -12,6 +12,7 @@ from typing import Any, Dict, List
 import cloud_providers
 import project_store
 import providers as prov
+import swallowed
 from languages import get_all_target_languages
 from paths import RES_DIR
 from user_errors import describe_error
@@ -52,7 +53,7 @@ class UiLanguage:
             try:
                 win.evaluate_js(f"(function(r){{ if (window.I18N) I18N.set(r.language, r.dict); }})({payload})")
             except Exception:
-                pass
+                swallowed.note("Pencerenin dilini değiştirme")
 
     def _ui_translator(self, code: str):
         """Arayüz metinlerini İngilizceden hedef dile çeviren bulut motoru (anahtarı olan ilk sağlayıcı)."""

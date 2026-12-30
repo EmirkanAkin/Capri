@@ -1125,11 +1125,8 @@ def recommended_ollama_model(vram_gb: float | None) -> str:
 
 
 def _language_name(code: str) -> str:
-    try:
-        from languages import SUPPORTED_LANGUAGES
-        return SUPPORTED_LANGUAGES[code].name_en if code in SUPPORTED_LANGUAGES else code
-    except Exception:
-        return code
+    from languages import SUPPORTED_LANGUAGES
+    return SUPPORTED_LANGUAGES[code].name_en if code in SUPPORTED_LANGUAGES else code
 
 
 def translategemma_prompt(text: str, source: str, target: str) -> str:

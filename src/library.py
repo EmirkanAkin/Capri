@@ -26,6 +26,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import swallowed
 from paths import APP_DIR
 DATA_DIR = APP_DIR / "portable_cache"
 PROJECTS_FILE = DATA_DIR / "projects.json"
@@ -204,6 +205,7 @@ def _appid_from_store(title: str) -> Optional[str]:
         with urllib.request.urlopen(req, timeout=6) as resp:
             items = json.loads(resp.read().decode("utf-8")).get("items", [])
     except Exception:
+        swallowed.note("Mağazada oyun arama")
         return None
     best, best_ratio = None, 0.0
     for item in items[:8]:
@@ -256,6 +258,7 @@ def _steam_store_item(appid: str) -> Dict[str, Any]:
         with urllib.request.urlopen(req, timeout=6) as resp:
             item = json.loads(resp.read().decode("utf-8"))["response"]["store_items"][0]
     except Exception:
+        swallowed.note("Mağaza bilgisi")
         return {}
     assets = item.get("assets") or {}
     fmt = assets.get("asset_url_format", "")
@@ -286,6 +289,7 @@ def _download(url: str, target: Path) -> Optional[Path]:
         target.write_bytes(data)
         return target
     except Exception:
+        swallowed.note("Kapak resmi")
         return None
 
 

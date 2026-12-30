@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 import cloud_providers
 import project_store
 import providers as prov
+import swallowed
 import text_discovery
 import text_fit
 import translation_plan
@@ -146,7 +147,7 @@ class GameAnalysis:
                 from engine_unity import _table_asset_files
                 paths += list(_table_asset_files(info)) + unity_typed.containers(info) + [unity_typed.reader_dir()]
             except Exception:
-                pass
+                swallowed.note("Çevrilecek Unity dosyalarını sayma")
         elif kind == "unreal":
             import unreal_pak
             paths = [*info.pak_files, *info.locres_files, unreal_pak.repak_path()]

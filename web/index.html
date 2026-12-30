@@ -63,7 +63,7 @@
     </div>
     <div class="title-tools">
       <div class="menu-pick">
-        <button class="tb-btn" data-menu="viewMenu" title="Görünüm" aria-haspopup="true"><svg class="i"><use href="#i-sun"/></svg></button>
+        <button class="tb-btn" data-menu="viewMenu" title="Görünüm" aria-expanded="false"><svg class="i"><use href="#i-sun"/></svg></button>
         <div class="pop-menu view-menu hidden" id="viewMenu">
           <div class="lang-head">Tema</div>
           <button data-theme-set="dark">Koyu</button>
@@ -77,11 +77,11 @@
         </div>
       </div>
       <div class="lang-pick" id="langPick">
-        <button class="tb-btn lang-btn" id="langBtn" title="Arayüz dili"><svg class="i"><use href="#i-globe"/></svg><span id="langCode">TR</span></button>
+        <button class="tb-btn lang-btn" id="langBtn" data-menu="langMenu" title="Arayüz dili" aria-expanded="false"><svg class="i"><use href="#i-globe"/></svg><span id="langCode">TR</span></button>
         <div class="lang-menu hidden" id="langMenu"></div>
       </div>
       <button class="tb-btn" id="updateBtn" title="Güncellemeler"><svg class="i"><use href="#i-download"/></svg><span class="dot hidden" id="updateDot"></span></button>
-      <button class="tb-btn" id="bellBtn" title="Bildirimler"><svg class="i"><use href="#i-bell"/></svg><span class="badge hidden" id="bellBadge"></span></button>
+      <button class="tb-btn" id="bellBtn" title="Bildirimler" aria-expanded="false"><svg class="i"><use href="#i-bell"/></svg><span class="badge hidden" id="bellBadge"></span></button>
     </div>
     <div class="win">
       <button data-win="min" title="Küçült"><svg class="i"><use href="#i-min"/></svg></button>
@@ -115,7 +115,7 @@
     <main class="main">
       <div class="taskbar hidden" id="taskbar">
         <span class="label" id="taskLabel">Çeviri</span>
-        <div class="bar" id="taskBar"><i></i></div>
+        <div class="bar" id="taskBar" role="progressbar" aria-label="İlerleme" aria-valuemin="0" aria-valuemax="100"><i></i></div>
         <span class="meta num" id="taskMeta"></span>
         <button class="btn sm danger" data-action="cancel"><svg class="i"><use href="#i-stop"/></svg>Durdur</button>
       </div>
@@ -137,7 +137,7 @@
               <div class="hero-progress hidden" id="heroProgress">
                 <div class="prog-steps" id="progSteps"></div>
                 <div class="progress-line"><span class="big num" id="progPct">%0</span><span class="meta num" id="progMeta"></span></div>
-                <div class="bar" id="heroBar"><i></i></div>
+                <div class="bar" id="heroBar" role="progressbar" aria-label="İlerleme" aria-valuemin="0" aria-valuemax="100"><i></i></div>
                 <div class="prog-facts num" id="progFacts"></div>
               </div>
               <p class="hero-engines" id="heroEngines">Ren'Py · Unity · Unreal · RPG Maker · Godot · WOLF RPG · TyranoScript · KiriKiri</p>
@@ -146,14 +146,13 @@
 
           <div class="studio-settings" id="studioSettings">
             <div class="ss-row">
-              <span class="ss-label">Çeviri</span>
-              <select class="input" id="sourceSelect" aria-label="Kaynak dil"></select>
-              <svg class="i ss-arrow"><use href="#i-right"/></svg>
-              <select class="input" id="targetSelect" aria-label="Hedef dil"></select>
-              <span class="ss-sep"></span>
-              <span class="ss-label">Motor</span>
-              <select class="input ss-model" id="modelSelect" aria-label="Çeviri motoru"></select>
-              <button class="ss-more" id="advToggle" aria-expanded="false">Gelişmiş ayarlar<svg class="i"><use href="#i-chev-r"/></svg></button>
+              <div class="ss-group"><span class="ss-label">Çeviri</span>
+                <select class="input" id="sourceSelect" aria-label="Kaynak dil"></select>
+                <svg class="i ss-arrow"><use href="#i-right"/></svg>
+                <select class="input" id="targetSelect" aria-label="Hedef dil"></select></div>
+              <div class="ss-group grow"><span class="ss-label">Motor</span>
+                <select class="input ss-model" id="modelSelect" aria-label="Çeviri motoru"></select>
+                <button class="ss-more" id="advToggle" aria-expanded="false">Gelişmiş ayarlar<svg class="i"><use href="#i-chev-r"/></svg></button></div>
             </div>
             <div class="field-hint" id="modelHint"></div>
             <div class="adv hidden" id="advPanel">
@@ -267,7 +266,7 @@
               <div class="row-actions"><select class="input ed-project" id="edProject" aria-label="Proje"></select>
                 <button class="btn hidden" data-action="quality-pass" id="qualityBtn"><svg class="i"><use href="#i-sparkle"/></svg>Kalite editörü</button>
                 <div class="menu-pick">
-                  <button class="btn" data-menu="ioMenu" aria-haspopup="true"><svg class="i"><use href="#i-swap"/></svg>Dışa / içe aktar<svg class="i"><use href="#i-chev-r"/></svg></button>
+                  <button class="btn" data-menu="ioMenu" aria-expanded="false"><svg class="i"><use href="#i-swap"/></svg>Dışa / içe aktar<svg class="i"><use href="#i-chev-r"/></svg></button>
                   <div class="pop-menu hidden" id="ioMenu">
                     <button data-action="export-patch"><svg class="i"><use href="#i-upload"/></svg>Yamayı dışa aktar</button>
                     <button data-action="import-patch"><svg class="i"><use href="#i-download"/></svg>Yama içe aktar</button>
@@ -310,8 +309,8 @@
             <p class="page-sub">Tam eşleşen metinler bu karşılıklarla çevrilir (menüler, adlar, terimler).</p>
           </div>
           <div class="toolbar g-bar">
-            <div class="filters" id="glossaryTabs"></div>
-            <input class="input g-search" id="glossarySearch" placeholder="Terimlerde ara" spellcheck="false">
+            <div class="filters" id="glossaryTabs" role="group" aria-label="Sözlük"></div>
+            <input class="input g-search" id="glossarySearch" placeholder="Terimlerde ara" aria-label="Terimlerde ara" spellcheck="false">
           </div>
           <span class="status-msg" id="glossaryStatus"></span>
           <div class="panel hidden" id="glossaryProposals" style="margin-top:14px"></div>
@@ -325,7 +324,7 @@
           <div class="page-head">
             <span class="eyebrow">Dosya çevirici</span>
             <div class="section-head"><h2 class="section-title">Metin ve dosya</h2>
-              <div class="row-actions"><div class="page-tabs" role="tablist"><button data-page="translator" class="">Metin</button><button data-page="json" class="on">Dosya (JSON, altyazı)</button></div></div>
+              <div class="row-actions"><nav class="page-tabs" aria-label="Metin Çevirici"><button data-page="translator">Metin</button><button data-page="json" class="on" aria-current="page">Dosya (JSON, altyazı)</button></nav></div>
             </div>
             <p class="page-sub">Kendi motorunu kullanan oyunların JSON dosyalarını ve .srt / .vtt / .ass altyazılarını çevir; anahtarlar, zaman kodları ve biçim etiketleri korunur.</p>
           </div>
@@ -377,7 +376,7 @@
           <div class="page-head">
             <span class="eyebrow">Metin çevirici</span>
             <div class="section-head"><h2 class="section-title">Metin ve dosya</h2>
-              <div class="row-actions"><div class="page-tabs" role="tablist"><button data-page="translator" class="on">Metin</button><button data-page="json" class="">Dosya (JSON, altyazı)</button></div></div>
+              <div class="row-actions"><nav class="page-tabs" aria-label="Metin Çevirici"><button data-page="translator" class="on" aria-current="page">Metin</button><button data-page="json">Dosya (JSON, altyazı)</button></nav></div>
             </div>
             <p class="page-sub">Metni yaz ya da yapıştır; etiketler korunarak anında çevrilir.</p>
           </div>
@@ -390,7 +389,7 @@
           </div>
           <div class="tx-panes">
             <div class="tx-pane">
-              <textarea id="txInput" spellcheck="false" placeholder="Çevrilecek metni yaz veya yapıştır…"></textarea>
+              <textarea id="txInput" aria-label="Çevrilecek metni yaz veya yapıştır…" spellcheck="false" placeholder="Çevrilecek metni yaz veya yapıştır…"></textarea>
               <div class="tx-foot">
                 <span class="status-msg num" id="txCount">0 karakter</span>
                 <span class="tx-spacer"></span>
@@ -453,15 +452,15 @@
             </div>
             <div class="set-row">
               <div class="set-text"><b>Ekran çevirisi motoru</b><span>En hızlısı OPUS (~50 ms); Gemini daha doğal (~1 sn).</span></div>
-              <div class="set-ctl"><select class="input" id="ocrModel"></select></div>
+              <div class="set-ctl"><select class="input" id="ocrModel" aria-label="Ekran çevirisi motoru"></select></div>
             </div>
             <div class="set-row">
               <div class="set-text"><b>Canlı yenileme aralığı</b><span id="ocrIntervalVal" class="num">350 ms</span></div>
-              <div class="set-ctl"><input type="range" class="range" id="ocrInterval" min="150" max="1500" step="50"></div>
+              <div class="set-ctl"><input type="range" class="range" id="ocrInterval" aria-label="Canlı yenileme aralığı" min="150" max="1500" step="50"></div>
             </div>
             <div class="set-row">
               <div class="set-text"><b>Canlı çevirinin yeri</b><span>“Orijinalin üstünde” çeviriyi oyundaki yazının yerine çizer; tıklamalar oyuna geçer.</span></div>
-              <div class="set-ctl"><div class="seg" id="ocrPlace"><button data-place="below">Alanın altında</button><button data-place="over">Orijinalin üstünde</button></div></div>
+              <div class="set-ctl"><div class="seg" id="ocrPlace" role="group" aria-label="Canlı çevirinin yeri"><button data-place="below">Alanın altında</button><button data-place="over">Orijinalin üstünde</button></div></div>
             </div>
             <label class="set-row">
               <div class="set-text"><b>Çeviriyi sesli oku</b><span>Windows'un yüklü sesiyle okunur. Canlı çeviride her yeni satır okunur; penceredeki hoparlör düğmesiyle de açılıp kapanır.</span></div>
@@ -555,7 +554,8 @@
     </div>
   </div>
 
-  <div class="toasts" id="toasts"></div>
+  <div class="sr-only" id="announce" aria-live="polite"></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
   <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>

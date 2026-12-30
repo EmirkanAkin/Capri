@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+import swallowed
 import unity_catalog
 import untranslated
 
@@ -205,6 +206,7 @@ def scan_bundles(info: Any, source: str = "en", log: LogFn = print) -> List[Bund
             try:
                 tree = obj.read_typetree()
             except Exception:
+                swallowed.note("Unity dil tablosu")
                 continue
             if not _is_string_table(tree):
                 continue

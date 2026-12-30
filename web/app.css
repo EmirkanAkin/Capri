@@ -58,6 +58,8 @@ button { cursor: pointer; border: 0; background: none; }
 input, textarea, .selectable { user-select: text; }
 svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 .num { font-variant-numeric: tabular-nums; }
+/* Yalnızca ekran okuyucu için */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .hidden { display: none !important; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
@@ -196,13 +198,14 @@ svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-widt
 
 /* Ayarlar satırı ve gelişmiş ayarlar */
 .studio-settings { margin-top: 18px; padding: 16px 20px; border-radius: 16px; background: var(--panel); border: 1px solid var(--border); }
-.ss-row { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; }
+/* Dar pencerede iki satıra iner: üstte diller, altta motor ve "Gelişmiş ayarlar" (düğme tek başına kalmaz) */
+.ss-row { display: flex; align-items: center; gap: 10px 24px; flex-wrap: wrap; }
+.ss-group { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ss-group.grow { flex: 1 1 auto; }
 .ss-label { font-size: 14px; color: var(--muted); font-weight: 500; }
-.ss-row select.input { margin-top: 0; width: 170px; height: 40px; }
-.ss-row select.ss-model { width: 210px; }
+.ss-row select.input { margin-top: 0; width: auto; min-width: 120px; max-width: 260px; height: 40px; field-sizing: content; }
 .ss-arrow { color: var(--muted); }
-.ss-sep { width: 1px; height: 26px; background: var(--line); margin: 0 4px; }
-.ss-more { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border-radius: 9px; color: var(--accent-text); font-size: 14px; font-weight: 500; }
+.ss-more { margin-left: auto; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border-radius: 9px; color: var(--accent-text); font-size: 14px; font-weight: 500; }
 .ss-more:hover { background: var(--surface); }
 .ss-more svg.i { width: 15px; height: 15px; transition: transform .15s; }
 .ss-more.open svg.i { transform: rotate(90deg); }
@@ -711,8 +714,15 @@ button:active:not(:disabled) { filter: brightness(.92); }
   65% { transform: scale(1.06, .95); } 85% { transform: scale(.98, 1.02); } 100% { transform: none; } }
 @keyframes fxDrop { 0% { transform: translateY(-90px); opacity: 0; } 60% { transform: translateY(0) scale(1.08, .9); opacity: 1; } 80% { transform: scale(.96, 1.04); } 100% { transform: none; } }
 @keyframes fxWiggle { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-9deg); } 40% { transform: rotate(8deg); } 60% { transform: rotate(-5deg); } 80% { transform: rotate(3deg); } }
+
+/* Hareketi azalt (Windows: "Animasyon efektleri" kapalı): hiçbir şey yer değiştirmez ya da dönmez. Süren iş donmuş
+   görünmesin diye bekleme göstergeleri yavaşça soluklaşıp parlar. */
 @media (prefers-reduced-motion: reduce) {
-  .m-img, .m-fig, .m-say.in, .m-spark, .tour-card.in { animation: none !important; } }
+  *, ::before, ::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  .spinner, .bar.indeterminate > i { animation: breathe 2s ease-in-out infinite !important; }
+  .bar.indeterminate > i { width: 100%; }
+}
+@keyframes breathe { 50% { opacity: .35; } }
 
 /* Editör: model karşılaştırma */
 .ed-cmp { width: 26px; height: 26px; border-radius: 8px; color: var(--muted); }
@@ -729,7 +739,7 @@ button:active:not(:disabled) { filter: brightness(.92); }
 
 /* Açılır menü */
 .menu-pick { position: relative; }
-.menu-pick > .btn svg.i:last-child { transform: rotate(90deg); width: 13px; height: 13px; }
+.menu-pick > .btn svg.i:last-child, .menu-pick > .ghost svg.i:last-child { transform: rotate(90deg); width: 13px; height: 13px; }
 .pop-menu { position: absolute; right: 0; top: calc(100% + 6px); min-width: 230px; z-index: 30; padding: 6px; border-radius: 14px; background: var(--menu); border: 1px solid var(--line); box-shadow: 0 20px 50px rgba(0, 0, 0, .5); display: grid; }
 .pop-menu button { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: 9px; color: var(--text); font-size: 13.5px; text-align: left; }
 .pop-menu button:hover { background: var(--surface-2); }
@@ -903,8 +913,6 @@ label.set-row { cursor: pointer; }
 .set-ctl.engine-rows .engine-row { gap: 16px; }
 
 /* Seçim kutuları yazıya göre genişler (uzun dil adları ve motor adları kesilmesin) */
-.ss-row select.input { width: auto; min-width: 170px; max-width: 260px; }
-.ss-row select.ss-model { min-width: 200px; }
 .set-ctl select.input { width: auto; min-width: 240px; max-width: 100%; }
 .tx-bar .input { width: auto; min-width: 190px; }
 
@@ -955,11 +963,11 @@ label.set-row { cursor: pointer; }
   --focus-line: #757e22;
   --text: #17181a;
   --text-2: #3f4146;
-  --muted: #5f6268;
+  --muted: #585b61;
   --faint: #9c9ea3;
   --accent-text: #556000;
   --lime-dim: rgba(150, 165, 20, .16);
-  --ok: #1a7f43;
+  --ok: #17753d;
   --warn: #8a5d00;
   --error: #b3261e;
   --info: #255fbf;

@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import ocr_profiles
 import providers as prov
+import swallowed
 from engine_catalog import MODEL_LABELS, TURKISH_ONLY_MODELS
 
 
@@ -163,6 +164,7 @@ class ScreenTranslation:
         try:
             useful = self._settings.get("ocr_reader") != "windows" and not ocr_pp.ready() and self._missing_ocr_pack().get("pp")
         except Exception:
+            swallowed.note("Yazı okuyucu önerisi")
             useful = False
         return ocr_pp.DOWNLOAD_MB if useful else 0
 
@@ -232,6 +234,7 @@ class ScreenTranslation:
             hwnd = Win32Windows().foreground()
             profile = self._profile_of(hwnd) if hwnd else None
         except Exception:
+            swallowed.note("Öndeki pencere")
             hwnd, profile = 0, None
         if not (profile and self._start_profile(hwnd, profile)):
             self.ocr_start("pin")
@@ -242,7 +245,7 @@ class ScreenTranslation:
         api = Win32Windows()
         try:
             return api.exe(hwnd), api.title(hwnd).strip()
-        except Exception:
+        except Exception:        # pencere bu arada kapanmış olabilir
             return "", ""
 
     def _profile_of(self, hwnd: int) -> Optional[Dict[str, Any]]:
@@ -273,6 +276,7 @@ class ScreenTranslation:
         try:
             windows = [(w["hwnd"], *self._window_names(int(w["hwnd"]))) for w in list_windows()]
         except Exception:
+            swallowed.note("Pencere listesi")
             windows = []
         saved = self._settings.get("ocr_profiles") or []
         open_now = {id(p): hwnd for hwnd, exe, title in reversed(windows) if (p := ocr_profiles.find(saved, exe, title))}
@@ -299,6 +303,7 @@ class ScreenTranslation:
             import webview
             screens = [(s.x, s.y, s.width, s.height) for s in webview.screens]
         except Exception:
+            swallowed.note("Ekran listesi")
             screens = []
         if len(screens) != len(physical):
             screens = [(m["left"], m["top"], m["width"], m["height"]) for m in physical]
@@ -375,7 +380,7 @@ class ScreenTranslation:
             try:
                 self._window.restore()
             except Exception:
-                pass
+                swallowed.note("Capri penceresini geri açma")
 
     def ocr_windows(self) -> Dict[str, Any]:
         """Seçilebilecek pencereler ve şu an seçili olan (pencere kapandıysa seçim düşer)."""
@@ -400,6 +405,7 @@ class ScreenTranslation:
         try:
             title = Win32Windows().title(hwnd).strip() if hwnd else ""
         except Exception:
+            swallowed.note("Pencere başlığı")
             title = ""
         if title != self._settings.get("ocr_window_title"):
             self._settings["ocr_window_title"] = title
@@ -414,6 +420,7 @@ class ScreenTranslation:
             title = self._settings.get("ocr_window_title") or ""
             self._ocr_hwnd = match_window(list_windows(), title) if title else None
         except Exception:
+            swallowed.note("Seçili pencereyi bulma")
             self._ocr_hwnd = None
         return self._ocr_hwnd
 

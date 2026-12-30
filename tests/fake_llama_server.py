@@ -1,7 +1,8 @@
 """Testler için llama-server taklidi: /health, /completion ve /v1/chat/completions. Gelen istemdeki metni "TR(...)"
-olarak çevirir.
+olarak çevirir. Gerçeği gibi LLAMA_API_KEY anahtarını taşımayan isteği 401 ile reddeder (/health herkese açıktır).
 Kullanım: python fake_llama_server.py --port N [--crash]"""
 import json
+import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -17,6 +18,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.headers.get("Authorization") != f"Bearer {os.environ['LLAMA_API_KEY']}":
+            return self._send({"error": {"message": "Invalid API Key"}}, 401)
         if self.path.endswith("/chat/completions"):                # Hy-MT2 / Gemma 4: metin son boş satırdan sonra
             text = body["messages"][-1]["content"].rsplit("\n\n", 1)[1]
             return self._send({"choices": [{"message": {"role": "assistant", "content": f"TR({text})"}}]})
@@ -29,9 +32,9 @@ class Handler(BaseHTTPRequestHandler):
             out = f" TR({text})"
         self._send({"content": out, "stop": True})
 
-    def _send(self, data):
+    def _send(self, data, status=200):
         raw = json.dumps(data).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(raw)

@@ -818,7 +818,7 @@ def prepare_overlay_window(title: str, exclude_from_capture: bool = True, rounde
         try:
             ctypes.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(hwnd), DWMWA_WINDOW_CORNER_PREFERENCE,
                                                        ctypes.byref(pref), ctypes.sizeof(pref))
-        except Exception:
+        except Exception:        # Windows 10'da yuvarlak köşe ayarı yok
             pass
     return True
 

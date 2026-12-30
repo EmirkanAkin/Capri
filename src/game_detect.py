@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import processes
+import swallowed
 from characters import renpy_script_texts
 from engine_catalog import IN_PLACE_ENGINES, KAG_ENGINES
 from project_store import read_json
@@ -27,54 +28,56 @@ def _detect_here(p: Path) -> Tuple[Optional[str], Any]:
             from engine_renpy import analyze_game
             return "renpy", analyze_game(str(p), log=lambda s: None)
     except Exception:
-        pass
+        swallowed.note("Oyunu tanıma: Ren'Py", p.name)
     try:
         from engine_unity import detect_unity_game
         info = detect_unity_game(str(p))
         if info:
             return "unity", info
     except Exception:
-        pass
+        swallowed.note("Oyunu tanıma: Unity", p.name)
     try:
         from engine_unreal import detect_unreal_game
         info = detect_unreal_game(str(p))
         if info:
             return "unreal", info
     except Exception:
-        pass
+        swallowed.note("Oyunu tanıma: Unreal", p.name)
     try:
         from engine_kag import detect_kag_game
         info = detect_kag_game(p)
         if info:
             return info.dialect, info
     except Exception:
-        pass
+        swallowed.note("Oyunu tanıma: KiriKiri / Tyrano", p.name)
     try:
         from engine_godot import detect_godot
         info = detect_godot(p)
         if info:
             return "godot", info
     except Exception:
-        pass
+        swallowed.note("Oyunu tanıma: Godot", p.name)
     try:
         from engine_wolf import detect_wolf
         info = detect_wolf(p)
         if info:
             return "wolf", info
     except Exception:
-        pass
+        swallowed.note("Oyunu tanıma: WOLF RPG", p.name)
     try:
         from engine_rpgm2k import detect_rpgm2k
         info = detect_rpgm2k(p)
         if info:
             return "rpgm2k", info
     except Exception:
-        pass
+        swallowed.note("Oyunu tanıma: RPG Maker 2000 / 2003", p.name)
     try:
         from engine_rpgmaker import detect_rpgmaker_game
         return "rpgmaker", detect_rpgmaker_game(str(p))
-    except Exception:
+    except ValueError:        # RPG Maker oyunu değil
         pass
+    except Exception:
+        swallowed.note("Oyunu tanıma: RPG Maker", p.name)
     return None, None
 
 
@@ -213,8 +216,10 @@ def game_title_of(game_type: str, info: Any, root: Path) -> str:
             system = json.loads((info.data_dir / "System.json").read_text(encoding="utf-8-sig"))
             if system.get("gameTitle"):
                 return str(system["gameTitle"])
-        except Exception:
+        except FileNotFoundError:        # bu sürümde o dosya yok
             pass
+        except Exception:
+            swallowed.note("Oyun adı (System.json)", readable_folder_name(root))
         try:  # XP / VX / VX Ace: System.r*data* (Ruby Marshal)
             import rgss_marshal
             from engine_rpgmaker import RGSS_EXT
@@ -222,8 +227,10 @@ def game_title_of(game_type: str, info: Any, root: Path) -> str:
             title = rgss_marshal.loads(path.read_bytes()).get("@game_title")
             if title is not None and title.text.strip():
                 return title.text.strip()
-        except Exception:
+        except FileNotFoundError:        # bu sürümde o dosya yok
             pass
+        except Exception:
+            swallowed.note("Oyun adı (System.r*data*)", readable_folder_name(root))
         try:  # şifreli arşivli oyunlar: Game.ini → Title=
             raw = (Path(root) / "Game.ini").read_bytes()
             for enc in ("utf-8", "cp932", "cp1252"):
@@ -235,8 +242,10 @@ def game_title_of(game_type: str, info: Any, root: Path) -> str:
             title = re.search(r"^\s*Title\s*=\s*(.+?)\s*$", text, re.MULTILINE)
             if title:
                 return title.group(1)
-        except Exception:
+        except FileNotFoundError:        # bu sürümde o dosya yok
             pass
+        except Exception:
+            swallowed.note("Oyun adı (Game.ini)", readable_folder_name(root))
     return readable_folder_name(root)
 
 
@@ -390,4 +399,5 @@ def _resolve_shortcut(path: str) -> Optional[str]:
         out = processes.powershell(script, timeout=8, env={**os.environ, "CAPRI_LNK": str(Path(path).absolute())})
         return out.stdout.strip() or None
     except Exception:
+        swallowed.note("Kısayolun hedefi")
         return None

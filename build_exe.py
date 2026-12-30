@@ -8,6 +8,7 @@ Kullanım:
     python build_exe.py --check-tag v1.0.1       # etiket APP_VERSION ile aynı mı (GitHub Actions)
     python build_exe.py --notes notlar.md        # sürüm açıklaması (uygulamadaki kısa liste)
     python build_exe.py --lock                   # requirements-lock.txt'yi bu makinede kurulu sürümlerden yeniler
+    python build_exe.py --audit                  # kilit dosyasındaki kütüphanelerin bilinen açığı var mı (osv.dev)
 
 Aynı kaynak hep aynı kütüphanelerle derlenir: sürümler ve dosya özetleri requirements-lock.txt'dedir, kurulu bir
 kütüphane ondan farklıysa derleme durur (pip install --require-hashes -r requirements-lock.txt).
@@ -64,6 +65,34 @@ def _package(name: str) -> str:
 def locked_versions() -> dict:
     """requirements-lock.txt'deki {paket: sürüm}."""
     return {_package(name): ver for name, ver in re.findall(r"^([\w.-]+)==(\S+)", LOCK.read_text(encoding="utf-8"), re.M)}
+
+
+# Capri'yi etkilemeyen açıklar ve nedenleri: {kimlik: neden}
+NOT_AFFECTED = {"GHSA-rr9w-vmjp-9cg9": "Pillow ImageMath: Capri kullanmıyor"}
+
+
+def known_holes() -> list:
+    """Kilit dosyasındaki sürümlerin osv.dev'deki açıkları: ["paket sürüm: kimlik özet"]."""
+    import urllib.request
+
+    def ask(path: str, body: object = None) -> dict:
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(f"https://api.osv.dev/v1/{path}", data, {"Content-Type": "application/json", "User-Agent": "Capri"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)
+
+    locked = list(locked_versions().items())
+    answer = ask("querybatch", {"queries": [{"package": {"name": name, "ecosystem": "PyPI"}, "version": ver} for name, ver in locked]})
+    if len(answer.get("results") or []) != len(locked):
+        raise RuntimeError("osv.dev beklenen yanıtı vermedi")
+    found = {}
+    for (name, ver), result in zip(locked, answer["results"]):
+        for item in result.get("vulns") or []:
+            hole = ask(f"vulns/{item['id']}")
+            same = {item["id"], *(hole.get("aliases") or [])}             # aynı açık birkaç kimlikle kayıtlıdır
+            if not same & set(NOT_AFFECTED) and "withdrawn" not in hole:
+                found.setdefault((name, min(same)), f"{name} {ver}: {item['id']} {hole.get('summary') or ''}".strip())
+    return list(found.values())
 
 
 def installed_versions() -> dict:
@@ -211,6 +240,9 @@ if __name__ == "__main__":
     if "--lock" in sys.argv:
         write_lock()
         sys.exit(0)
+    if "--audit" in sys.argv:
+        holes = known_holes()
+        sys.exit("Bilinen açığı olan kütüphaneler:\n  " + "\n  ".join(holes) if holes else 0)
     if "--notes" in sys.argv:
         Path(sys.argv[sys.argv.index("--notes") + 1]).write_text(release_notes(), encoding="utf-8")
         sys.exit(0)

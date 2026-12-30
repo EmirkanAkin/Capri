@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 import archive_unpack
-from fileio import inside
+from fileio import MAX_UNPACKED, inside
 
 try:
     import numpy as np
@@ -231,6 +231,8 @@ def _lz_decode(src: bytes) -> bytes:
     if len(src) < 9:
         raise WolfArchiveError("sıkıştırılmış veri kısa")
     dest_size, packed = struct.unpack_from("<II", src, 0)
+    if dest_size > MAX_UNPACKED:
+        raise WolfArchiveError("açılan veri çok büyük")
     end = min(len(src), packed)
     key = src[8]
     keyb = bytes([key])
@@ -270,6 +272,8 @@ def _lz_decode(src: bytes) -> bytes:
         start = len(out) - index
         if start < 0:
             raise WolfArchiveError("bozuk LZ verisi")
+        if len(out) > dest_size:                         # yazandan fazlası açılıyor: bozuk ya da kötü niyetli
+            raise WolfArchiveError("açılan veri boyu tutmuyor")
         if index >= length:
             out += out[start:start + length]
         else:

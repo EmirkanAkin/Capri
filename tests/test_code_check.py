@@ -77,13 +77,75 @@ def test_local_model_versions_match_what_the_app_installs():
     assert "numpy==" + wanted["numpy"] in _direct("requirements-core.txt")
 
 
+def _allowed(handler, lines):
+    """Geniş `except`: ya iz bırakır (swallowed.note, traceback, hatayı kullanma, yeniden verme) ya da nedeni yazılıdır."""
+    names = {n.id for n in ast.walk(handler.type) if isinstance(n, ast.Name)} if handler.type else {"Exception"}
+    if not names & {"Exception", "BaseException"} or "#" in lines[handler.lineno - 1] or "#" in lines[handler.lineno]:
+        return True
+    body = ast.unparse(ast.Module(handler.body, []))
+    return bool(re.search(r"swallowed\.note|traceback\.", body) or (handler.name and re.search(rf"\b{handler.name}\b", body))
+                or any(isinstance(n, ast.Raise) for n in ast.walk(handler)))
+
+
+def test_broad_excepts_leave_a_trace():
+    """"Neden boş çıktı" sorusu günlükten yanıtlanabilsin (bkz. swallowed.py)."""
+    silent = []
+    for path in (ROOT / "src").rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        silent += [f"{path.name}:{node.lineno}" for node in ast.walk(ast.parse(text))
+                   if isinstance(node, ast.ExceptHandler) and not _allowed(node, lines)]
+    assert silent == []
+    for code, good in (("try:\n    a()\nexcept Exception:\n    pass\n", False), ("try:\n    a()\nexcept Exception:   # neden\n    pass\n", True),
+                       ("try:\n    a()\nexcept:\n    b = 1\n", False), ("try:\n    a()\nexcept OSError:\n    pass\n", True),
+                       ("try:\n    a()\nexcept Exception as e:\n    log(e)\n", True), ("try:\n    a()\nexcept Exception as e:\n    pass\n", False)):
+        assert _allowed(ast.parse(code).body[0].handlers[0], code.splitlines()) is good, code
+
+
 def test_workflows_use_fixed_tools():
     for path in (ROOT / ".github" / "workflows").glob("*.yml"):
         text = path.read_text(encoding="utf-8")
         used = re.findall(r"uses: (\S+)", text)
         assert used and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", item) for item in used), path.name
         installs = re.findall(r"pip install (.+)", text)
-        assert installs and all(line.startswith("--require-hashes -r requirements-lock.txt") for line in installs), path.name
+        assert all(line.startswith("--require-hashes -r requirements-lock.txt") for line in installs), path.name
+        assert installs or path.name == "audit.yml"
+        assert text.count("persist-credentials: false") == text.count("actions/checkout@") and "cache:" not in text.replace("pip önbelleği", "") \
+            or path.name == "test.yml", path.name
+        for command in re.findall(r"^\s*(?:- )?run: (?!\|)(.+)", text, re.M):
+            assert "${{" not in command, f"{path.name}: dışarıdan gelen metin komuta gömülmez, ortam değişkeniyle verilir"
+
+
+def test_only_the_job_that_installs_nothing_can_write_to_the_repository():
+    text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    jobs = dict(re.findall(r"^  (test|build|publish):\n(.*?)(?=^  \w|\Z)", text.split("\njobs:\n")[1], re.M | re.S))
+    assert set(jobs) == {"test", "build", "publish"} and "\npermissions: {}\n" in text
+    for name in ("test", "build"):
+        assert re.findall(r": write", jobs[name]) == [] and "contents: read" in jobs[name], name
+    assert "contents: write" in jobs["publish"] and "attest-build-provenance@" in jobs["publish"]
+    assert "pip " not in jobs["publish"] and "checkout@" not in jobs["publish"] and "secrets." not in jobs["publish"]
+    assert "secrets." not in jobs["test"], "imza yalnızca derlemede"
+
+
+def test_audit_reports_known_holes_once(monkeypatch):
+    import io
+    import json
+    import urllib.request
+
+    import build_exe
+    holes = {"GHSA-a": {"aliases": ["CVE-1"], "summary": "Taşma"}, "PYSEC-1": {"aliases": ["GHSA-a", "CVE-1"]},
+             "GHSA-b": {"aliases": ["CVE-2"]}, "GHSA-c": {"aliases": [], "withdrawn": "2026-01-01"}}
+
+    def answer(request, timeout):
+        if request.full_url.endswith("/querybatch"):
+            asked = json.loads(request.data)["queries"]
+            assert asked[0] == {"package": {"name": "demo", "ecosystem": "PyPI"}, "version": "1.0"}
+            return io.BytesIO(json.dumps({"results": [{"vulns": [{"id": i} for i in holes]}, {}]}).encode())
+        return io.BytesIO(json.dumps(holes[request.full_url.rsplit("/", 1)[1]]).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", answer)
+    monkeypatch.setattr(build_exe, "locked_versions", lambda: {"demo": "1.0", "temiz": "2.0"})
+    monkeypatch.setattr(build_exe, "NOT_AFFECTED", {"CVE-2": "kullanılmıyor"})
+    assert build_exe.known_holes() == ["demo 1.0: GHSA-a Taşma"]
 
 
 def test_build_stops_when_a_library_differs(monkeypatch):

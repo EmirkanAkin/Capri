@@ -15,6 +15,7 @@ import cloud_providers
 import gpu_runtime
 import providers as prov
 import secrets_store
+import swallowed
 from engine_catalog import LOCAL_MODELS, MODEL_LABELS
 from project_store import thousands
 from user_errors import UserError
@@ -140,6 +141,7 @@ class EngineSettings:
         try:
             return prov.gemini_models()
         except Exception:
+            swallowed.note("Gemini model listesi")
             return list(prov.GEMINI_FALLBACK_MODELS)
 
     def test_provider(self, provider: str, value: str = "") -> Dict[str, Any]:
@@ -329,18 +331,20 @@ class EngineSettings:
         spec = local_llm.BY_ID[model_id]
 
         def task():
-            if local_llm.server_exe() is None:
-                self._stage("download", "Yerel model ortamı (llama.cpp) indiriliyor")
+            try:
+                if local_llm.server_exe() is None:
+                    self._stage("download", "Yerel model ortamı (llama.cpp) indiriliyor")
+                    self._progress_unit = "MB"
+                    local_llm.install_runtime(local_llm.DEFAULT_RUNTIME, lambda d, t: self._progress(d >> 20, max(1, t >> 20)),
+                                              self._cancel, self._log)
+                self._stage("download", f"{spec['label']} indiriliyor")
                 self._progress_unit = "MB"
-                local_llm.install_runtime(local_llm.DEFAULT_RUNTIME, lambda d, t: self._progress(d >> 20, max(1, t >> 20)),
-                                          self._cancel, self._log)
-            self._stage("download", f"{spec['label']} indiriliyor")
-            self._progress_unit = "MB"
-            local_llm.install_model(model_id, lambda d, t: self._progress(d >> 20, max(1, t >> 20)), self._cancel, self._log)
-            if not local_llm.model_installed(self._settings.get("local_model") or ""):
-                self._settings["local_model"] = model_id
-                self._save_settings()
-            self._ui.emit("models", self.model_status())
+                local_llm.install_model(model_id, lambda d, t: self._progress(d >> 20, max(1, t >> 20)), self._cancel, self._log)
+                if not local_llm.model_installed(self._settings.get("local_model") or ""):
+                    self._settings["local_model"] = model_id
+                    self._save_settings()
+            finally:                  # durdurulan indirme de sayfada görünsün ("Sürdür")
+                self._ui.emit("models", self.model_status())
             self._notify("Yerel model hazır", f"{spec['label']} indirildi. Kullanmak için Çeviri motorları → Yerel model.",
                          "ok", "cpu")
         return self._run_task("Model indirme", task)
@@ -366,7 +370,7 @@ class EngineSettings:
         with self._gpu_lock:
             try:
                 import torch
-            except Exception:
+            except Exception:        # kurulu değil ya da yüklenemiyor: kullanıcıya söylenir
                 return {"ok": False, "msg": "PyTorch kurulu değil."}
             if not torch.cuda.is_available():
                 result = {"ok": False, "msg": "CUDA bulunamadı; yerel modeller CPU'da çalışır."}

@@ -34,6 +34,7 @@ PROTECTED = ("portable_cache", "model", "model_nllb", "models_llm", "models_ocr"
              "config_providers.json", "gemini_api_key.txt", "glossary.json", "glossary_rpgm.json", "glossary_nsfw.json",
              "terms.json")
 _NEW, _OLD, _BUSY = (f"{file_journal.scratch(JOB)}/{part}" for part in ("y", "e", "m"))    # kısa: uzun yol sınırı
+OWNED = "_internal"                # bütünüyle paketin klasörü: yeni sürümde olmayan dosya eski sürümden kalmıştır
 OLD_SUFFIX = ".capri-old"          # 1.2.0 ve öncesinin bıraktığı yedekler
 LogFn = Callable[[str], None]
 
@@ -70,11 +71,11 @@ def _retry(action: Callable[[], Any], seconds: float = 15) -> None:
             time.sleep(0.25)
 
 
-def _move_aside(app_dir: Path, path: Path) -> None:
+def _move_aside(app_dir: Path, path: Path, patience: float = 15) -> None:
     """Çalışan programın dosyasının üstüne yazılamaz ama adı değiştirilebilir."""
     busy = app_dir / _BUSY / f"{time.monotonic_ns()}_{path.name}"
     busy.parent.mkdir(parents=True, exist_ok=True)
-    _retry(lambda: os.replace(path, busy))
+    _retry(lambda: os.replace(path, busy), patience)
 
 
 def _put(app_dir: Path, source: Path, target: Path, patience: float = 5) -> None:
@@ -106,6 +107,24 @@ def _same(kept: Optional[Path], path: Optional[Path]) -> bool:
     return os.path.samefile(kept, path) or (kept.stat().st_size == path.stat().st_size and filecmp.cmp(kept, path, shallow=False))
 
 
+def _leftovers(app_dir: Path, names: List[str]) -> List[str]:
+    """Eski sürümde olup yenisinde olmayan dosyalar (kalırsa eski kitaplık yenisinin yanında yüklenebilir)."""
+    new = {rel.casefold() for rel in names}
+    if not any(rel.startswith(f"{OWNED.casefold()}/") for rel in new):
+        return []
+    here = (p.relative_to(app_dir).as_posix() for p in (app_dir / OWNED).rglob("*") if p.is_file())
+    return sorted(rel for rel in here if rel.casefold() not in new)
+
+
+def _drop(app_dir: Path, old: List[str], log: LogFn) -> None:
+    for rel in old:
+        try:
+            _move_aside(app_dir, app_dir / rel, 1)
+        except OSError as error:                         # yeni sürüm bütün: bir artık yüzünden geri dönülmez
+            log(f"Eski sürümden kalan dosya silinemedi: {rel}: {error}")
+    file_journal.remove_empty(app_dir, {parent.as_posix() for rel in old for parent in list(Path(rel).parents)[:-1]})
+
+
 def install_staged(staged: Path, app_dir: Path, log: LogFn = print) -> int:
     """Hazırlanan sürümü kurar ve dosya sayısını döndürür. Hata verirse uygulama eski sürümündedir."""
     staged, app_dir = Path(staged).resolve(), Path(app_dir).resolve()
@@ -117,7 +136,8 @@ def install_staged(staged: Path, app_dir: Path, log: LogFn = print) -> int:
     names = sorted((rel.as_posix() for rel in found if not protected(rel)), key=lambda rel: ("/" in rel or not rel.endswith(".exe"), rel))
     replaced = [rel for rel in names if (app_dir / rel).exists()]
     created: Dict[str, Optional[int]] = {rel: None for rel in names if rel not in set(replaced)}
-    saved = {rel: {"to": f"{_OLD}/{rel}", "size": None} for rel in replaced}
+    old = _leftovers(app_dir, names)
+    saved = {rel: {"to": f"{_OLD}/{rel}", "size": None} for rel in [*replaced, *old]}
     try:
         with file_journal.guarded(app_dir, JOB, created=created, saved=saved, log=log):
             for rel in names:
@@ -125,11 +145,12 @@ def install_staged(staged: Path, app_dir: Path, log: LogFn = print) -> int:
                 new.parent.mkdir(parents=True, exist_ok=True)
                 _retry(lambda: shutil.copy2(staged / rel, new))
             sync_files(app_dir / _NEW / rel for rel in names)
-            for rel in replaced:
+            for rel in [*replaced, *old]:
                 _retry(lambda: _back_up(app_dir / rel, app_dir / _OLD / rel))
             for rel in names:
                 (app_dir / rel).parent.mkdir(parents=True, exist_ok=True)
                 _put(app_dir, app_dir / _NEW / rel, app_dir / rel)
+            _drop(app_dir, old, log)
     except Exception:
         if file_journal.pending(app_dir, JOB):           # geri alma da kilide takıldı: sabırla bir kez daha
             roll_back(app_dir, log)

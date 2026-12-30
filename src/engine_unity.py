@@ -16,6 +16,7 @@ import UnityPy
 
 import engine_texts
 import packed_text
+import swallowed
 import text_discovery
 import unity_naninovel
 from engine_common import FontChecker, LogFn
@@ -131,7 +132,7 @@ def detect_unity_game(selected: Union[str, Path]) -> Optional[UnityGameInfo]:
                 if line.startswith("player-connection-project-name="):
                     game_title = line.split("=", 1)[1].strip() or game_title
         except Exception:
-            pass
+            swallowed.note("Unity oyun adı")
 
     # 5. Asset dosyalarını tara
     res_assets_path = data_dir / "resources.assets" if (data_dir / "resources.assets").exists() else None
@@ -156,7 +157,7 @@ def _asset_name(obj: Any) -> str:
     """Varlığın adı; içeriğini okumadan (büyük varlıklarda çok daha hızlı)."""
     try:
         return obj.peek_name() or ""
-    except Exception:
+    except Exception:        # bu türde kısa yol yok: nesne bütünüyle okunur
         return getattr(obj.read(), "m_Name", "") or ""
 
 
@@ -432,6 +433,7 @@ def build_scenes(obj: Any) -> List[str]:
         data = obj.read()
         return [Path(str(s)).stem for s in getattr(data, "scenes", None) or getattr(data, "levels", None) or []]
     except Exception:
+        swallowed.note("Sahne listesi")
         return []
 
 
@@ -557,6 +559,7 @@ def _tmp_font_name(obj: Any) -> str:
     try:
         name = obj.peek_name() or ""
     except Exception:
+        swallowed.note("Nesne adı")
         return ""
     return name if name.endswith(" SDF") or " SDF " in name else ""
 

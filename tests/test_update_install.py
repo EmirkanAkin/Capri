@@ -13,7 +13,9 @@ import update_install as ui
 from power_cut import Cut, disk, tree
 from test_app import make_bridge
 
-OLD = {"Capri.exe": b"eski-exe", "_internal/a.dll": b"eski-a", "_internal/z.dll": b"eski-z", "BENIOKU.txt": b"ayni"}
+# _internal/kalan.dll ve _internal/eski/: yeni sürümün paketinde yok, güncellemeyle gitmeli
+OLD = {"Capri.exe": b"eski-exe", "_internal/a.dll": b"eski-a", "_internal/z.dll": b"eski-z", "BENIOKU.txt": b"ayni",
+       "_internal/kalan.dll": b"eski-k", "_internal/eski/c.dll": b"eski-c"}
 NEW = {"Capri.exe": b"yeni-exe!", "_internal/a.dll": b"yeni-a!", "_internal/z.dll": b"yeni-z!", "BENIOKU.txt": b"ayni",
        "_internal/yeni/b.dll": b"yeni-b!"}
 USER = {"portable_cache/settings.json": b"{}", "data/glossary.json": b"[]", "models_llm/m.gguf": b"model"}
@@ -24,10 +26,10 @@ def quiet(_message):
 
 
 def _can_recover(root):
-    """Geri almayı yalnızca yeni exe bilir: başka bir dosya yeniyse exe de yeni olmalı."""
+    """Geri almayı yalnızca yeni exe bilir: exe eskiyse eski sürümün bütün dosyaları yerinde olmalı. Yeni sürümün fazladan
+    dosyası eskisini bozmaz (bu yüzden geri alırken en son silinir: exe yeniyken gerekli olabilir)."""
     now = _content(root)
-    mixed = any(now.get(rel) == data != OLD.get(rel) for rel, data in NEW.items() if rel != "Capri.exe")
-    return now["Capri.exe"] == NEW["Capri.exe"] or (now["Capri.exe"] == OLD["Capri.exe"] and not mixed)
+    return now["Capri.exe"] == NEW["Capri.exe"] or all(now.get(rel) == data for rel, data in OLD.items())
 
 
 def _write(root, files):
@@ -70,7 +72,31 @@ def _lock_when(monkeypatch, locked):
 
 def test_update_replaces_files_and_keeps_user_data(app, staged):
     assert ui.install_staged(staged, app, quiet) == len(NEW)
-    assert _content(app) == {**NEW, **USER}, "yeni dosyalar yerinde, kullanıcı verisi aynı, geçici dosya yok"
+    assert _content(app) == {**NEW, **USER}, "yeni dosyalar yerinde, kullanıcı verisi aynı, geçici dosya ve eski sürümden kalan yok"
+    assert not (app / "_internal/eski").exists(), "boş kalan klasör de gider"
+
+
+def test_only_the_package_folder_is_cleaned(app, staged):
+    """Kullanıcının exe'nin yanına koyduğu dosya eski sürümden kalma sayılmaz; harf büyüklüğü farkı da."""
+    _write(app, {"notlarim.txt": b"benim", "eklenti/x.dll": b"benim"})
+    (app / "_internal/a.dll").rename(app / "_internal/A.DLL")
+    ui.install_staged(staged, app, quiet)
+    now = {rel.lower(): data for rel, data in _content(app).items()}
+    assert now == {rel.lower(): data for rel, data in {**NEW, **USER, "notlarim.txt": b"benim", "eklenti/x.dll": b"benim"}.items()}
+
+
+def test_package_without_that_folder_deletes_nothing(app, tmp_path):
+    staged = _write(tmp_path / "tek", {"Capri.exe": b"yeni-exe!"})
+    ui.install_staged(staged, app, quiet)
+    assert _content(app) == {**OLD, **USER, "Capri.exe": b"yeni-exe!"}
+
+
+def test_locked_leftover_does_not_stop_the_update(app, staged, monkeypatch, no_wait):
+    said = []
+    _lock_when(monkeypatch, lambda src, dst: src == app / "_internal/kalan.dll")
+    ui.install_staged(staged, app, said.append)
+    assert _content(app) == {**NEW, **USER, "_internal/kalan.dll": b"eski-k"}
+    assert any("kalan.dll" in line for line in said)
 
 
 @pytest.mark.parametrize("name", sorted(NEW))

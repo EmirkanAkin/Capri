@@ -25,7 +25,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
-from fileio import atomic_write_text
+from fileio import atomic_write_text, inflate
 from menu_terms import menu_terms
 from renpy_prepare import opened_scripts
 from renpy_text import (CACHE_FLUSH_INTERVAL, PROTECTED, QUOTED_ANY, LogFn, ProgressFn, _write_cache_file, decode_literal,
@@ -35,6 +35,7 @@ from rpa_archive import ArchiveInfo, extract_entry, inspect_archive, read_rpa_in
 import cloud_providers
 import gemini_translate
 import processes
+import swallowed
 import translation_plan
 import unchanged
 
@@ -260,6 +261,7 @@ def packed_language_entries(game_dir: Path, language: str) -> list[tuple[Path, s
         try:
             _version, index = read_rpa_index(archive)
         except Exception:
+            swallowed.note("Arşiv dizini", archive.name)
             continue
         for raw_name, chunks in index.items():
             parts = raw_name.replace("\\", "/").split("/")
@@ -512,11 +514,11 @@ def _rpyc_body(data: bytes) -> bytes:
                 if slot == 0:
                     break
                 if slot == 1:
-                    body = zlib.decompress(data[start:start + length])
+                    body = inflate(data[start:start + length])
                     break
         else:
-            body = zlib.decompress(data)
-    except (zlib.error, struct.error):
+            body = inflate(data)
+    except (zlib.error, struct.error, ValueError):
         return b""
     return body
 
@@ -1683,7 +1685,8 @@ def translate_templates(
     if cache_path.exists():
         try:
             cache = json.loads(cache_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
+            swallowed.note("Kayıtlı çevirileri okuma", cache_path.name)
             cache = {}
     cache = cache if isinstance(cache, dict) else {}
     from project_store import approved_lines
@@ -1840,7 +1843,7 @@ def enable_turkish(info: GameInfo, force: bool, log: LogFn = print, fallback_fon
                 if fname not in bad_font_names:
                     bad_font_names.append(fname)
     except Exception:
-        pass
+        swallowed.note("Oyun fontlarını tarama")
 
     dejavu_src = info.root / "renpy" / "common" / "DejaVuSans.ttf"
     dejavu_bold_src = info.root / "renpy" / "common" / "DejaVuSans-Bold.ttf"
@@ -1859,8 +1862,8 @@ def enable_turkish(info: GameInfo, force: bool, log: LogFn = print, fallback_fon
                     src = dejavu_bold_src if "bold" in bad_name.lower() and dejavu_bold_src.exists() else dejavu_src
                     shutil.copy2(src, target)
                     log(f"Font otomatik yamandı: {bad_name} -> DejaVuSans")
-                except Exception:
-                    pass
+                except OSError as error:
+                    log(f"Font kopyalanamadı: {bad_name}: {error}")
 
     font_block = ""
     regular = Path(fallback_font).name if fallback_font and code in NO_FONT_FALLBACK else "DejaVuSans.ttf"
@@ -2102,6 +2105,6 @@ def scan_game_fonts(info: GameInfo) -> list[dict]:
                         from engine_common import FontChecker
                         results.append(FontChecker.check_turkish_support(path, chars))
                     except Exception:
-                        pass
+                        swallowed.note("Font denetimi", path)
     return results
 

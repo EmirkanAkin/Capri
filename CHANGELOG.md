@@ -13,8 +13,29 @@
 - **Tek bir bozuk arşiv oyunu tanınmaz yapmıyor.** Yarım ya da bozuk bir `.rpa` dosyası yüzünden oyunun tamamı "tanınmadı"
   oluyordu. Artık yalnızca o arşiv atlanıyor, günlüğe yazılıyor ve "Çevrilemeyenler" listesinde görünüyor. Aynı hata
   KiriKiri (xp3), Electron (asar) ve Godot (pck) okuyucularında da giderildi.
+- **Küçük ama açılınca dev olan dosya belleği doldurmuyor.** Bozuk ya da kötü niyetli bir oyun dosyası açılırken, yazdığı
+  boydan ya da 512 MB'tan büyürse duruluyor ve bozuk dosya sayılıyor. Oyun arşivlerinin, betiklerin ve yazı tiplerinin
+  hepsinde geçerli.
+- **Yerel model sunucusunu yalnızca Capri kullanabiliyor.** Her açılışta yeni bir anahtar üretiliyor; bilgisayardaki başka
+  bir program ya da web sayfası sunucuya istek gönderemiyor.
+- **Güncelleme eski sürümün artıklarını siliyor.** Yeni sürümde olmayan program dosyaları klasörde kalıyordu. Kullanıcı
+  verisine ve klasöre sonradan konan dosyalara dokunulmuyor.
+- **Atlanan hatalar teknik günlükte görünüyor.** Kapak resmi, sahne adı ya da tek bir bozuk dosya yüzünden atlanan adımlar
+  sessiz kalıyordu; artık ne olduğu ve nerede olduğu bir satırla yazılıyor.
+- **Sürümün kaynağı doğrulanabiliyor.** Yayımlanan zip, hangi koddan derlendiğini gösteren imzalı bir kanıtla geliyor
+  (`gh attestation verify Capri-win64.zip --repo …`). Kütüphanelerin güvenlik açıkları her hafta kendiliğinden denetleniyor.
 
 ### Günlük kullanım
+- **Yarıda kalan indirme kaldığı yerden sürüyor.** Yerel modellerde ve PyTorch'ta bağlantı kopunca ya da indirme
+  durdurulunca inen bölüm saklanıyor. Yerel modeller sayfasında "Sürdür (%25)" düğmesi çıkıyor; yarım dosya "Sil" ile
+  kaldırılabiliyor. Dosyanın tamamı yine doğrulanmadan kurulmuyor.
+- **Stüdyo'da düğmeler tek satırda.** En gerekli üç düğme görünüyor, kalanı "Diğer" menüsünde. "Gelişmiş ayarlar" dar
+  pencerede tek başına alt satıra düşmüyor.
+- **Ekran okuyucu desteği.** Her alanın adı var; çevirinin aşaması, ilerlemesi (%25, %50, %75) ve bildirimler okunuyor.
+  Menüler açık mı kapalı mı söylüyor, Esc ile kapanıyor ve odak menüyü açan düğmeye dönüyor.
+- **"Animasyon efektleri" Windows'ta kapalıysa Capri'de de kapalı.** Kayan ve dönen öğeler duruyor; bekleme göstergeleri
+  yalnızca yavaşça soluklaşıp parlıyor.
+- **Uzun sözlükte arama anında yanıt veriyor.** 3.000 terimde her tuş yaklaşık 0,2 saniye sürüyordu.
 - **Yanıtlanmayan onay penceresi ekranda kalmıyor.** Süre dolunca pencere kapanıyor ve bildirim merkezi neyin sayıldığını
   yazıyor. Eskiden pencere açık kalıyor, "Onayla" işe yaramıyordu. "Durdur" bekleyen soruyu da hemen bitiriyor.
 - **Arama I, İ, ı ve i harflerini ayırmıyor.** "indigo" yazınca "Indigo…" adlı oyun bulunuyor; kütüphane, sözlük ve
@@ -25,7 +46,8 @@
 - **Klavye odağı her yerde görünüyor.** Açma / kapama düğmelerinde, oyun kartının düğmelerinde ve sözlük tablosunda
   görünmüyordu, açık temada çok soluktu. Kapalı bildirim paneline Tab ile girilmiyor.
 - **Dar pencerede kutular alt alta diziliyor.** 1180 pikselin altında iki sütun sıkışık kalıyordu.
-- **Açık tema:** sağ kenardaki koyu gölge kalktı, kenar menüsünde seçili sayfa belli oluyor.
+- **Açık tema:** sağ kenardaki koyu gölge kalktı, kenar menüsünde seçili sayfa belli oluyor, soluk gri ve yeşil yazılar
+  koyulaştı.
 - Kapağı olmayan oyunun baş harfi kutunun ortasında.
 
 ## [1.2.0] - 2026-12-29

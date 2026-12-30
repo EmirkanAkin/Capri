@@ -37,9 +37,9 @@ class UiChannel:
 
     def log(self, message: Any) -> None:
         text = secrets_store.redact(str(message))
-        try:  # günlük yazmak hiçbir koşulda işi düşürmemeli
+        try:
             print(f"[Capri] {text}")
-        except Exception:
+        except Exception:           # günlük yazmak hiçbir koşulda işi düşürmemeli
             pass
         self._queue.put(("log", text))
         self._wake.set()
@@ -99,5 +99,5 @@ class UiChannel:
                 try:
                     runner = getattr(self.window, "run_js", None) or self.window.evaluate_js
                     runner(script)
-                except Exception:
+                except Exception:       # pencere kapanıyor (günlüğe yazmak da buradan geçer)
                     pass

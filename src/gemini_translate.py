@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 import batch_request
+import swallowed
 import translation_check
 import translation_plan
 import unchanged
@@ -31,7 +32,7 @@ def load_gemini_api_keys() -> list[str]:
         if keys:
             return keys
     except Exception:
-        pass
+        swallowed.note("Gemini anahtarlarını okuma")
     candidates = [
         Path("gemini_api_key.txt"),
         __import__("paths").APP_DIR / "gemini_api_key.txt",
@@ -102,6 +103,7 @@ def translate_with_gemini(
         preferred = load_provider_config().gemini_model
         model_order = fast_gemini_models(gemini_model_order(preferred, api_keys[0] if api_keys else ""), preferred)
     except Exception:
+        swallowed.note("Gemini model sırası")
         preferred, model_order = "auto", fast_gemini_models([], "auto")
     log(f"Gemini modelleri: {', '.join(model_order)}")
     if preferred not in ("", "auto") and model_order and model_order[0] != preferred:
@@ -125,7 +127,7 @@ def translate_with_gemini(
         try:
             err = json.loads(body)["error"]
             return f"{err.get('status', '')}: {err.get('message', '')}"[:140]
-        except Exception:
+        except Exception:        # yanıt JSON değil: olduğu gibi gösterilir
             return body[:140]
 
     def _make_worker(start_key: int):
@@ -238,7 +240,7 @@ def translate_with_gemini(
                         try:
                             body = e.read().decode("utf-8", errors="replace")
                         except Exception:
-                            pass
+                            swallowed.note("Gemini hata yanıtı")
                     
                         is_daily_limit, server_wait = gemini_limit(body)
                         if e.code in (401, 403) or "api_key_invalid" in body.lower():
@@ -615,4 +617,4 @@ def _notice(text: str) -> None:
         try:
             NOTICE(text)
         except Exception:
-            pass
+            swallowed.note("Çeviri bildirimi")

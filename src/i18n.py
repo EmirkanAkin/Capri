@@ -46,7 +46,7 @@ def system_language() -> str:
         import ctypes
         lcid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
         name = locale.windows_locale.get(lcid, "")
-    except Exception:
+    except Exception:           # Windows yanıt vermedi: Python'un bildiği dil
         name = (locale.getlocale()[0] or "")
     return normalize(name) or "en"
 

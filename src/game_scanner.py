@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import library
+import swallowed
 
 SKIP_NAMES = {"steamworks shared", "steam controller configs", "steamvr", "steamlinuxruntime", "proton experimental"}
 COMMON_FOLDERS = ("Games", "Oyunlar", "Oyun", "SteamLibrary/steamapps/common")
@@ -105,6 +106,7 @@ def scan(detect: Callable[[str], Tuple[Optional[str], Any]], root_of: Callable[[
             seen.add(key)
             games.append({"path": str(root), "title": title_of(kind, info, root), "engine": kind})
         except Exception:
+            swallowed.note("Oyun taraması", path)
             continue   # okunamayan klasör taramayı durdurmaz
     return sorted(games, key=lambda g: g["title"].casefold())
 

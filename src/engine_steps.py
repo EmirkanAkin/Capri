@@ -14,6 +14,7 @@ import download
 import packed_text
 import project_store
 import providers as prov
+import swallowed
 import text_fit
 import translation_check
 import translation_plan
@@ -351,6 +352,7 @@ class EngineSteps:
             try:
                 version = unreal_pak.pak_info(first, self._project_glossary()["aes_key"]).get("version", "V11") if first else "V11"
             except Exception:
+                swallowed.note("Paket sürümü")
                 version = "V11"
             pak = unreal_pak.pack_mod(staging, info.paks_dir, self._settings["target"], version, log=self._log)
             unreal_pak.write_manifest(Path(info.root), pak, [p.relative_to(staging).as_posix() for p in files])

@@ -21,6 +21,7 @@ from typing import Callable, Dict, List, Optional
 
 import godot_formats as gf
 import loose_text
+from fileio import MAX_UNPACKED, inflate
 
 MAX_RESOURCE = 24 << 20
 _SKIP_PROPS = re.compile(r"^(resource_name|resource_path|resource_local_to_scene|script|metadata/.*|raw_text|uid)$")
@@ -121,6 +122,8 @@ def read_tres(data: bytes) -> Optional[ResourceTexts]:
 def decompress(data: bytes) -> bytes:
     """RSCC (FileAccessCompressed): "RSCC", kip, blok boyu, toplam boy, blok boyları, bloklar, "RSCC"."""
     mode, block, total = struct.unpack_from("<3I", data, 4)
+    if not block or total > MAX_UNPACKED:
+        raise gf.GodotFormatError("sıkıştırılmış kaynağın boyu geçersiz")
     count = total // block + 1
     sizes = struct.unpack_from(f"<{count}I", data, 16)
     pos, out = 16 + 4 * count, bytearray()
@@ -138,8 +141,7 @@ def _inflate(mode: int, chunk: bytes, want: int) -> bytes:
         import zstandard
         return zstandard.ZstdDecompressor().decompress(chunk, max_output_size=want)
     if mode in (1, 3):
-        import zlib
-        return zlib.decompress(chunk, 15 if mode == 1 else 31)
+        return inflate(chunk, want, 15 if mode == 1 else 31)
     raise gf.GodotFormatError(f"kaynak sıkıştırması desteklenmiyor ({mode})")
 
 

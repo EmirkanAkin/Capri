@@ -15,6 +15,7 @@ import ctypes
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 import download
+import swallowed
 from paths import APP_DIR
 
 LLAMA_VERSION = "b12426"
@@ -116,6 +118,11 @@ def model_installed(model_id: str) -> bool:
     return path.is_file() and path.stat().st_size == BY_ID[model_id]["size"]
 
 
+def model_partial(model_id: str) -> int:
+    """Yarım kalmış indirmenin inen baytı; yoksa 0. İndirme kaldığı yerden sürer."""
+    return 0 if model_installed(model_id) else download.partial_size(model_path(model_id))
+
+
 TIERS = ("light", "medium", "heavy")
 
 
@@ -144,7 +151,7 @@ def recommend(vram_gb: Optional[float], nvidia: bool = False) -> Dict[str, str]:
 
 def offered(spec: Dict[str, Any]) -> bool:
     """Yenisi çıkan model ("newer") listede yalnızca indirilmişse durur: silinebilsin, ama yeni indiren çıkmasın."""
-    return "newer" not in spec or model_installed(spec["id"])
+    return "newer" not in spec or model_installed(spec["id"]) or bool(model_partial(spec["id"]))
 
 
 def status(vram_gb: Optional[float] = None, nvidia: bool = False,
@@ -161,6 +168,7 @@ def status(vram_gb: Optional[float] = None, nvidia: bool = False,
                        "short": m.get("short", ""), "rate": m.get("rate"), "score": round(score(m), 1),
                        "best_in_tier": rank[m["tier"]] == 1, "game": True, "kind": "classic" if classic else "llm",
                        "installed": bool(classic_ready.get(m["id"])) if classic else model_installed(m["id"]),
+                       "partial": 0 if classic else model_partial(m["id"]),
                        "recommended": m["id"] == rec["model"]})
     return {
         "runtimes": [{"id": k, "label": v["label"], "installed": k in installed_runtimes(),
@@ -204,7 +212,8 @@ def install_runtime(flavor: str, progress=None, cancel=None, log=print, opener=N
 def install_model(model_id: str, progress=None, cancel=None, log=print, opener=None) -> Path:
     spec = BY_ID[model_id]
     target = model_path(model_id)
-    download.fetch(_HF.format(**spec), target, spec["sha256"], spec["size"], progress=progress, cancel=cancel, opener=opener)
+    download.fetch(_HF.format(**spec), target, spec["sha256"], spec["size"], progress=progress, cancel=cancel, opener=opener,
+                   resume=True)
     log(f"{spec['label']} indirildi ve doğrulandı: {target}")
     return target
 
@@ -213,6 +222,7 @@ def remove_model(model_id: str) -> None:
     if SERVER.model_id == model_id:
         SERVER.stop()
     model_path(model_id).unlink(missing_ok=True)
+    download.part_path(model_path(model_id)).unlink(missing_ok=True)
 
 
 # ── Sunucu ───────────────────────────────────────────────────────────────────
@@ -249,7 +259,7 @@ def _kill_with_parent(process: subprocess.Popen) -> None:
         kernel32.CloseHandle(ctypes.c_void_p(handle))
         process._capri_job = job          # iş nesnesi Capri yaşadıkça açık kalır
     except Exception:
-        pass
+        swallowed.note("Sunucuyu Capri'nin ömrüne bağlama")
 
 
 def _free_port() -> int:
@@ -263,6 +273,7 @@ class LlamaServer:
         self.process: Optional[subprocess.Popen] = None
         self.model_id: Optional[str] = None
         self.url = ""
+        self._key = ""                          # her açılışta yeni: bilgisayardaki başka bir program sunucuyu kullanamaz
         self.last_used = 0.0
         self._lock = threading.RLock()
         self._watch: Optional[threading.Thread] = None
@@ -291,8 +302,10 @@ class LlamaServer:
             self.log_file.parent.mkdir(parents=True, exist_ok=True)
             out = open(self.log_file, "w", encoding="utf-8", errors="replace")
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            self._key = secrets.token_urlsafe(32)
+            env = {**os.environ, "LLAMA_API_KEY": self._key}      # komut satırına yazılsa görev yöneticisinde görünürdü
             self.process = subprocess.Popen(args, cwd=str(exe.parent), stdout=out, stderr=subprocess.STDOUT,
-                                            stdin=subprocess.DEVNULL, creationflags=flags)
+                                            stdin=subprocess.DEVNULL, creationflags=flags, env=env)
             out.close()
             _kill_with_parent(self.process)
             self.url, self.model_id = f"http://127.0.0.1:{port}", model_id
@@ -309,7 +322,7 @@ class LlamaServer:
                             log(f"{BY_ID[model_id]['label']} hazır ({time.time() - started:.1f} sn)")
                             self._start_watch()
                             return self.url
-                except Exception:
+                except Exception:       # model yükleniyor: sunucu daha yanıt vermiyor
                     time.sleep(0.25)
             self.stop()
             raise RuntimeError("Yerel model zamanında yüklenemedi.")
@@ -344,28 +357,28 @@ class LlamaServer:
                 except subprocess.TimeoutExpired:
                     process.kill()
 
-    def complete(self, model_id: str, prompt: str, stop: List[str], temperature: float, n_predict: int,
-                 timeout: float, log: Callable[[str], None] = print) -> str:
-        url = self.ensure(model_id, log)
-        body = json.dumps({"prompt": prompt, "temperature": temperature, "n_predict": n_predict, "stop": stop,
-                           "cache_prompt": True}).encode("utf-8")
-        request = urllib.request.Request(f"{url}/completion", data=body, headers={"Content-Type": "application/json"})
+    def _post(self, url: str, body: Dict[str, Any], timeout: float) -> Dict[str, Any]:
+        request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
+                                         headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"})
         with urllib.request.urlopen(request, timeout=timeout) as response:
             data = json.loads(response.read())
         self.last_used = time.time()
+        return data
+
+    def complete(self, model_id: str, prompt: str, stop: List[str], temperature: float, n_predict: int,
+                 timeout: float, log: Callable[[str], None] = print) -> str:
+        url = self.ensure(model_id, log)
+        data = self._post(f"{url}/completion", {"prompt": prompt, "temperature": temperature, "n_predict": n_predict,
+                                                "stop": stop, "cache_prompt": True}, timeout)
         return (data.get("content") or "").strip()
 
     def chat(self, model_id: str, content: str, temperature: float, n_predict: int, timeout: float,
              log: Callable[[str], None] = print, **extra: Any) -> str:
         """Modelin kendi sohbet şablonuyla tek mesaj (Hy-MT, Gemma 4)."""
         url = self.ensure(model_id, log)
-        body = json.dumps({"messages": [{"role": "user", "content": content}], "temperature": temperature,
-                           "max_tokens": n_predict, "cache_prompt": True, **extra}).encode("utf-8")
-        request = urllib.request.Request(f"{url}/v1/chat/completions", data=body,
-                                         headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            data = json.loads(response.read())
-        self.last_used = time.time()
+        data = self._post(f"{url}/v1/chat/completions", {
+            "messages": [{"role": "user", "content": content}], "temperature": temperature, "max_tokens": n_predict,
+            "cache_prompt": True, **extra}, timeout)
         message = (data.get("choices") or [{}])[0].get("message") or {}
         return (message.get("content") or "").strip()
 

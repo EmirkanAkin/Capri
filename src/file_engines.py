@@ -260,10 +260,7 @@ class FileEngines:
 
     def _write_wolf(self, game: Dict[str, Any], info: Any, translations: Dict[str, str]) -> int:
         import engine_wolf
-        try:                                     # çeviri belleği: oyunda yerinde duran eski çevirileri tanımak için
-            memory = read_json(self._cache_path(), {})
-        except Exception:
-            memory = {}
+        memory = read_json(self._cache_path(), {})      # çeviri belleği: oyunda yerinde duran eski çevirileri tanımak için
         written, lossy = engine_wolf.write_translations(info, translations, self._log, memory=memory)
         # Kaydırılsa da pencereye sığmayanlar: çeviri sonrası kutu denetimi bunları editörde kısaltılmak üzere işaretler
         self._safely(lambda: self._save_fit(game, info.overlong))

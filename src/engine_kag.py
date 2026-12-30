@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
 import kag_script
+import swallowed
 import untranslated
 from archives import AsarContainer, Container, DirContainer, Xp3Container, ZipContainer
 
@@ -109,7 +110,7 @@ def _xp3_order(root: Path) -> List[Path]:
 def _looks_like_text(raw: bytes) -> bool:
     try:
         text, _enc = kag_script.decode(raw[:4096])
-    except Exception:
+    except Exception:        # metin değil: KAG betiği sayılmaz
         return False
     if not text:
         return True
@@ -136,7 +137,8 @@ def detect_kirikiri(root: Path) -> Optional[KagGameInfo]:
         if probe:
             try:
                 encrypted = not _looks_like_text(container.read(probe))
-            except (OSError, ValueError, Exception):
+            except Exception:
+                swallowed.note("KiriKiri arşivini deneme", probe)
                 encrypted = True
         return KagGameInfo(root, "kirikiri", container, scenario, "KiriKiri · " + ", ".join(p.name for p in archives),
                            encrypted)

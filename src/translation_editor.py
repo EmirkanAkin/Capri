@@ -16,6 +16,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import cloud_providers
 import gpu_runtime
 import providers as prov
+import swallowed
 import text_discovery
 import text_fit
 import unchanged
@@ -211,8 +212,8 @@ class TranslationEditor:
             import local_llm
             if local_llm.server_exe() is not None and any(local_llm.model_installed(m["id"]) for m in local_llm.CATALOG):
                 out.append("local")
-        except Exception:   # noqa: BLE001
-            pass
+        except Exception:
+            swallowed.note("Yerel model durumu")
         for kind in ("opus", "nllb"):
             if kind == "opus" and s["target"] != "tr":
                 continue

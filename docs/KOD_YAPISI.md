@@ -5,7 +5,7 @@ pywebview penceresinde çalışır. Arayüz Python'a yalnızca `src/app_modern.p
 
 ```
 Capri.pyw            uygulamayı başlatır (src/app_modern.py)
-build_exe.py         PyInstaller ile dist/Capri-win64.zip üretir; --lock kilit dosyasını yeniler
+build_exe.py         PyInstaller ile dist/Capri-win64.zip üretir; --lock kilit dosyasını yeniler; --audit bilinen açıkları sorar
 requirements*.txt    core: uygulamanın kütüphaneleri, dev: test ve derleme araçları, lock: hepsi özetleriyle (kurulum ve
                      derleme bundan), requirements.txt: yerel modellerle birlikte geliştirme
 src/                 uygulama kodu (aşağıda)
@@ -61,14 +61,15 @@ Kullanıcı verisi (`portable_cache/`), indirilen modeller (`model*/`, `models_l
 | `library.py` | Proje kütüphanesi ve oyun kapakları |
 | `game_scanner.py` | Bilgisayardaki oyunları bulma (Steam, Epic, özel klasörler); oyun açık mı (running_under) |
 | `backup_system.py` | Yazmadan önce yedek alma ve geri yükleme; yarım kalan yedeği, yarıda kesilen yazmayı ve oyun güncellemesini tanıma |
-| `fileio.py` | Güvenli (atomik) dosya yazma ve diske işlenmiş kopyalama; dışarıdan gelen yolun klasörün içinde kaldığını denetleme (`safe_rel`, `inside`); bozuk arşivin her hatasını ValueError'a indirme (`parsing`) |
-| `download.py` | Dosya indirmenin tek yolu: https, zorunlu SHA-256, boyut sınırı, yarım dosyayı silme |
+| `fileio.py` | Güvenli (atomik) dosya yazma ve diske işlenmiş kopyalama; dışarıdan gelen yolun klasörün içinde kaldığını denetleme (`safe_rel`, `inside`); bozuk arşivin her hatasını ValueError'a indirme (`parsing`); sıkıştırılmış veriyi boy sınırıyla açma (`inflate`) |
+| `download.py` | Dosya indirmenin tek yolu: https, zorunlu SHA-256, boyut sınırı, yarım dosyayı silme ya da büyük dosyada kaldığı yerden sürme (`resume=True`) |
+| `swallowed.py` | Atlanan hatanın teknik günlükteki izi: düşse de işi durdurmayan adımın `except`'inde `swallowed.note("ne yapılıyordu")` |
 | `processes.py` | Yardımcı programları (oyunun motoru, repak, PowerShell, nvidia-smi) penceresiz ve süre sınırıyla çalıştırma; Windows araçları yalnızca sistem klasöründen |
 | `file_journal.py` | Birden çok oyun dosyasını birlikte değiştiren işlerin kaydı: iş yarıda kalırsa oyun açılınca önceki hâline döner. Böyle yeni bir iş `guarded(...)` içinde yapılmalı |
 | `archive_unpack.py` | Oyun arşivini klasöre açma ve geri koyma (RPG Maker ve WOLF ortak) |
 | `progress.py` | Süre ve maliyet tahmini |
 | `updater.py` | Yeni sürümü denetleme, indirme ve doğrulama |
-| `update_install.py` | İndirilen sürümü yerine koyma (`install_staged`), yarıda kalan güncellemeyi açılışta geri alma (`resume`). Öteki modüllerden önce çalışır: yalnızca standart kütüphaneyi kullanan modülleri içe aktarabilir |
+| `update_install.py` | İndirilen sürümü yerine koyma (`install_staged`), eski sürümün `_internal/` içinde kalan dosyalarını silme, yarıda kalan güncellemeyi açılışta geri alma (`resume`). Öteki modüllerden önce çalışır: yalnızca standart kütüphaneyi kullanan modülleri içe aktarabilir |
 | `user_errors.py` | Hataları kullanıcının anlayacağı dile çevirme; olduğu gibi gösterilen beklenen hata (`UserError`) |
 | `secrets_store.py` | API anahtarları için Windows Kimlik Bilgisi Yöneticisi; anahtarı maskeleme ve günlükten ayıklama |
 | `single_instance.py` | Aynı kurulumun ikinci penceresini engelleme |
@@ -90,7 +91,7 @@ Kullanıcı verisi (`portable_cache/`), indirilen modeller (`model*/`, `models_l
 | `cloud_models.py` | Bulut modelleri tablosu: önerilen modeller, kapanış günleri ve yerine geçenler, fiyatlar, modele uygun istek ayarları. Sağlayıcı model kapatınca ya da fiyat değiştirince yalnızca burası güncellenir |
 | `cloud_request.py` | Ortak istek kuralları: reddedilen ayarı uyarlayıp yeniden deneme, hata türleri (`CloudError`: anahtar, bakiye, kota, model, bekleme, içerik kuralı), sağlayıcının istediği bekleme süresi |
 | `batch_request.py` | Modele giden paket: numaralı satır biçimi (`ask`, `answers`) ve paketin bağlamı (`BatchContext.note`: yalnızca pakette geçen terimler ve karakterler, konuşan, kısa metnin yeri, komşu satırlar; her bölümün harf sınırı var). Bütün sohbet modelleri bunu kullanır; yeni bir yol da kullanmalı |
-| `local_llm.py` | Dahili yerel model sunucusu (llama-server + GGUF); satır satır çeviren modellerde satırlara bölünmüş cümleyi birlikte çevirme; model kitaplığı (`CATALOG`), öneri (`recommend`: belleğe sığanların en iyisi), yenisi çıkan modeli gizleme (`offered`) |
+| `local_llm.py` | Dahili yerel model sunucusu (llama-server + GGUF; her açılışta yeni anahtar, ortam değişkeniyle verilir); satır satır çeviren modellerde satırlara bölünmüş cümleyi birlikte çevirme; model kitaplığı (`CATALOG`), öneri (`recommend`: belleğe sığanların en iyisi), yenisi çıkan modeli gizleme (`offered`) |
 | `gpu_runtime.py` | OPUS-MT / NLLB çalışma ortamının (CTranslate2, cuBLAS, PyTorch) kurulumu |
 | `text_fit.py` | Metin kutusuna sığma: genişlik ölçüsü (RPG Maker MV/MZ'de oyunun yazı tipi dosyasından harf genişlikleri), RPG Maker mesajlarının pencereye göre satır / sayfa düzeni (eklentilerin pencere ayarları dahil), sabit satırlı mesajlara dağıtma; kendiliğinden kaydırmayan motorlarda (WOLF) kaynaktan ölçülen genişlik / satır sayısına kaydırma |
 | `translation_check.py` | Çıktı denetimi: başka alfabe karışan ya da kaynak dilde kalan satırlar başka modelle yeniden çevrilir; bozulmuş sözcük (ek uyumu, harfi değişmiş ad, oyun sözlüğünde tek seferlik eş) içeren satırlar yeniden istenir; ek uyumu bozukluğu kurala göre onarılır (repair_suffixes); model başına hata oranı (sık bozan model sona); çevrilemeyen satırların sondaki küçük partili yeniden denemesi (RETRY_BATCH), nedenleri (`Failed` kümesi, failure_summary) |
@@ -144,6 +145,10 @@ Yeni kod da bunlara uyar; `tests/test_security.py` denetler.
 - Arşivden, yedek ya da kurulum kaydından, paylaşılan yamadan gelen yol `fileio.safe_rel` / `inside` geçmeden kullanılmaz:
   oyun klasörü başkasından gelmiş olabilir.
 - Oyun arşivinin dizini `fileio.parsing` içinde çözümlenir: bozuk dosya yalnızca ValueError verir, oyunun kalanı okunur.
+- Sıkıştırılmış veri `fileio.inflate` ile açılır (`zlib.decompress` değil): küçük dosya belleği dolduramaz.
+- Geniş `except Exception` iz bırakır (`swallowed.note`) ya da nedeni satırında yazılıdır; `test_code_check.py` denetler.
+- GitHub iş akışında kütüphane kuran iş depoya yazamaz; yazabilen iş (yayın) hiçbir şey kurmaz. Etiket gibi dışarıdan gelen
+  metin komuta gömülmez, ortam değişkeniyle verilir.
 - Başka bir program `processes.run` ile açılır; Windows aracının yolu `processes.system_tool` ile bulunur.
 - Oyun klasöründeki resim `Image.open(..., formats=image_text.FORMATS)` ile açılır: nadir biçim okuyucuları çalışmaz.
 - API anahtarı şifresiz (http) bağlantıyla yalnızca bu bilgisayara ya da yerel ağa gönderilir.
@@ -160,4 +165,5 @@ denetimi, kuyruk), `test_resume.py` (denemeden sonra devam etme ve orijinale dö
 `power_cut.py` ile sınanır: elektriği istenen yazma adımında keser, diske işlenmemiş yazıları siler
 (`test_interrupted_work.py`). `test_code_check.py` kodu, CSS parantezlerini ve sabit sürümleri denetler; `test_broken_archives.py`
 arşiv okuyucularını kesilmiş ve değiştirilmiş dosyalarla, `test_ui_dialogs.py` pencereleri ve klavye odağını sınar; `test_english_target.py` İngilizceye
-çeviriyi her motorda dener.
+çeviriyi her motorda dener. `test_ui_access.py` her sayfada alan adlarını, yazı zıtlığını, hareketi azaltmayı ve duyuruları;
+`test_unpack_limits.py` sıkıştırma sınırını, `test_download_resume.py` yarıda kalan indirmeyi sınar.

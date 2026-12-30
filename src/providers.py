@@ -27,6 +27,7 @@ import cloud_models
 import cloud_providers
 import cloud_request
 import download
+import swallowed
 import translation_check
 import translation_plan
 import unchanged
@@ -190,7 +191,7 @@ def load_provider_config() -> ProviderConfig:
             if lines:
                 cfg.gemini_keys = lines
         except Exception:
-            pass
+            swallowed.note("Eski Gemini anahtar dosyası")
 
     if not CONFIG_FILE.exists() and LEGACY_CONFIG_FILE.exists():  # eski konum (kök klasör)
         try:
@@ -219,7 +220,7 @@ def load_provider_config() -> ProviderConfig:
                          for pid, values in stored_extra.items()
                          if pid in cloud_providers.ALL and isinstance(values, dict)}
         except Exception:
-            pass
+            swallowed.note("Çeviri motoru ayarları")
     _renew_models(cfg)
 
     import secrets_store
@@ -318,6 +319,7 @@ def gemini_models(api_key: str = "", refresh: bool = False) -> List[str]:
             and not _GEMINI_EXCLUDE.search(m["name"])
         ]
     except Exception:
+        swallowed.note("Gemini model listesi")
         return cached.get("models") or list(GEMINI_FALLBACK_MODELS)
     models = sorted(set(names), key=_gemini_rank)
     GEMINI_MODELS_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -523,7 +525,7 @@ def test_ollama_service(host: str = "http://127.0.0.1:11434") -> Tuple[bool, Lis
                 return True, [], "Ollama açık ama model yok. Çeviri motorları → Ollama'dan bir çeviri modeli indir."
         else:
             return False, [], f"Ollama HTTP {resp.status_code} yanıtı verdi."
-    except Exception:
+    except Exception:        # Ollama kapalı: kullanıcıya söylenir
         return False, [], "Ollama çalışmıyor. Ollama uygulamasını aç ya da 'ollama serve' çalıştır."
 
 
@@ -665,7 +667,7 @@ def download_offline_model(
             if progress_callback:
                 progress_callback((before + got) >> 20, max(1, total_bytes >> 20), f"İndiriliyor: {name}")
 
-        download.fetch(ct2_model_url(kind, name), target, sha, size, label=name, progress=report)
+        download.fetch(ct2_model_url(kind, name), target, sha, size, label=name, progress=report, resume=True)
         done_bytes += size
     log(f"{spec['label']} modeli hazır.")
     return True
@@ -951,7 +953,7 @@ def release_offline_engines() -> None:
             try:
                 engine.unload_model()
             except Exception:
-                pass
+                swallowed.note("Yerel modeli bellekten atma")
         _OFFLINE_ENGINES.clear()
 
 def _single_result(label: str, started: float, ask: Callable[[], str]) -> Tuple[bool, str, int]:

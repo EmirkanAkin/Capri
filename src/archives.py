@@ -21,7 +21,7 @@ import zlib
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Tuple
 
-from fileio import atomic_write, inside, parsing
+from fileio import MAX_UNPACKED, atomic_write, inflate, inside, parsing
 
 LogFn = Callable[[str], None]
 
@@ -114,12 +114,17 @@ class ZipContainer(Container):
 
     def read(self, name: str) -> bytes:
         info = self._by_name[name]
+        if info.file_size > MAX_UNPACKED:
+            raise zipfile.BadZipFile(f"açılınca çok büyük: {name}")
         if info.flag_bits & 0x1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
             with zipfile.ZipFile(self.path) as zf:             # şifreli ya da başka sıkıştırma: genel yol
                 return zf.read(name)
         with open(self.path, "rb") as f:
             raw = self._raw(f, info)
-        data = raw if info.compress_type == zipfile.ZIP_STORED else zlib.decompress(raw, -15)
+        try:
+            data = raw if info.compress_type == zipfile.ZIP_STORED else inflate(raw, info.file_size, -15)
+        except (ValueError, zlib.error) as error:
+            raise zipfile.BadZipFile(f"açılamadı: {name}: {error}") from error
         if len(data) != info.file_size or zlib.crc32(data) & 0xFFFFFFFF != info.CRC:
             raise zipfile.BadZipFile(f"CRC tutmuyor: {name}")
         return data
@@ -341,7 +346,7 @@ class Xp3Archive:
             if flag & 0x07 != 1:
                 return f.read(struct.unpack("<Q", f.read(8))[0])
             packed, size = struct.unpack("<QQ", f.read(16))
-            index = zlib.decompress(f.read(packed))
+            index = inflate(f.read(packed), size)
             if len(index) != size:
                 raise ValueError("xp3 dizini bozuk")
             return index
@@ -377,12 +382,14 @@ class Xp3Archive:
 
     def read(self, name: str) -> bytes:
         parts = []
+        if sum(size for _flag, _offset, size, _packed in self.entries[name]) > MAX_UNPACKED:
+            raise ValueError(f"açılınca çok büyük: {name}")
         with open(self.path, "rb") as f:
             for flag, offset, size, packed in self.entries[name]:
                 f.seek(offset)
                 data = f.read(packed)
                 if flag & 0x07 == 1:
-                    data = zlib.decompress(data)
+                    data = inflate(data, size)
                 if len(data) != size:
                     raise ValueError(f"xp3 bölümü bozuk: {name}")
                 parts.append(data)

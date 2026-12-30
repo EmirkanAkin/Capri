@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List
 
+import swallowed
 from paths import APP_DIR, FROZEN, ICON_FILE
 from project_store import thousands
 from user_errors import UserError
@@ -139,7 +140,7 @@ class Startup:
             try:
                 __import__(module)
             except Exception:
-                pass
+                swallowed.note("Motoru önden yükleme", module)
 
     def _scan_on_start(self) -> None:
         time.sleep(3.0)    # açılış bitsin, arayüz yanıt versin

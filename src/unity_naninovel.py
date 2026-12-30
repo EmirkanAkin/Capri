@@ -27,6 +27,8 @@ import weakref
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
 
+import swallowed
+
 LogFn = Callable[[str], None]
 RUNTIME_DLL = "Elringus.Naninovel.Runtime.dll"
 JOINED = "nanij"        # öğe türü: çalışma anında birleşen satırın taslağı (yalnızca XUnity'ye yazılır)
@@ -276,6 +278,7 @@ def scan(env: Any, container: str, log: LogFn = print, runtime: bool = False) ->
             if not registry.exact():
                 raise ValueError("yeniden yazım aynı değil")
         except Exception:
+            swallowed.note("Naninovel betiği")
             skipped += 1
             continue
         bucket.append((obj, registry))
@@ -309,6 +312,7 @@ def scan(env: Any, container: str, log: LogFn = print, runtime: bool = False) ->
             data = obj.read()
             script = data.m_Script if isinstance(data.m_Script, str) else bytes(data.m_Script).decode("utf-8")
         except Exception:
+            swallowed.note("Naninovel betiği")
             continue
         documents.append((obj, str(getattr(data, "m_Name", "") or ""), script, _DOC_HEADER.search(script[:400])))
     sources: Dict[str, str] = {}        # belge adı → kaynak dil etiketi

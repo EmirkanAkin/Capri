@@ -74,6 +74,7 @@ body.select { background: #000; cursor: crosshair; }
 .skeleton i { display: block; height: 14px; border-radius: 6px; background: linear-gradient(90deg, #232427 0%, #2f3034 50%, #232427 100%); background-size: 200% 100%; animation: shimmer 1.1s linear infinite; }
 .skeleton i:nth-child(2) { width: 72%; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
 
 /* Sabit çeviri: altyazı tarzı */
 body.pin .tr { font-size: 18px; font-weight: 500; }
